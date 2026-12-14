@@ -71,7 +71,7 @@ device = "auto"                  # auto | cpu | cuda
 
 [candidates]
 per_source = 300
-sources = ["ease", "two_tower", "seasonal_popular", "franchise_next"]
+sources = ["ease", "two_tower", "content", "seasonal_popular", "franchise_next"]
 
 [ranker]
 num_leaves = 63
