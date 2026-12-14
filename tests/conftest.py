@@ -13,13 +13,13 @@ from pathlib import Path  # noqa: E402
 import pytest  # noqa: E402
 
 from animerec.config import load_config  # noqa: E402
-from animerec.data.synthetic import generate, write_synthetic  # noqa: E402
+from animerec.data.synthetic import SYNTHETIC_INGEST, generate, write_synthetic  # noqa: E402
 
 TINY = dict(n_users=600, n_anime=150, seed=0)
 
 # Config overrides that make every stage fast on tiny data
 TINY_OVERRIDES = {
-    "ingest": {"sample_users": 0, "min_user_entries": 3},
+    "ingest": dict(SYNTHETIC_INGEST),
     "split": {"min_item_users": 5, "min_history": 3},
     "ease": {"l2": 50.0, "topk_prune": 50, "max_items": 1000},
     "itemknn": {"neighbours": 50},

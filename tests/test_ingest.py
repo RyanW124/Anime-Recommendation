@@ -10,6 +10,7 @@ import pytest
 from animerec.config import load_config
 from animerec.data.ingest import ingest, inspect_raw
 from animerec.data.schema import INTERACTION_COLS, Status
+from animerec.data.synthetic import SYNTHETIC_INGEST
 
 
 def _read_interactions(root: Path) -> pd.DataFrame:
@@ -28,7 +29,7 @@ def _check_schema(df: pd.DataFrame) -> None:
 
 
 def _cfg(root: Path, **ingest_overrides):
-    return load_config({"ingest": {"sample_users": 0, "min_user_entries": 1, "max_user_entries": 0,
+    return load_config({"ingest": {**SYNTHETIC_INGEST, "min_user_entries": 1, "max_user_entries": 0,
                                    **ingest_overrides}}, root=root)
 
 

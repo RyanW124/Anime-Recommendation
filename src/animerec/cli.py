@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 
 from animerec.config import Config, load_config
+from animerec.data.synthetic import SYNTHETIC_INGEST
 
 logger = logging.getLogger("animerec.cli")
 
@@ -50,7 +51,7 @@ DEMO_CONFIG_NAME = "demo.toml"
 # nearly identical) for the first ~100 steps, and recall@100 of a 300-item catalogue is too coarse a
 # signal for early stopping.
 DEMO_OVERRIDES: dict[str, Any] = {
-    "ingest": {"sample_users": 0, "min_user_entries": 3},
+    "ingest": dict(SYNTHETIC_INGEST),
     "split": {"min_item_users": 5, "min_history": 3},
     "ease": {"l2": 50.0, "topk_prune": 50, "max_items": 1000, "device": "cpu"},
     "itemknn": {"neighbours": 50},

@@ -30,6 +30,11 @@ RATINGS = ["pg_13", "pg_13", "pg_13", "r", "r", "pg", "g", "r+", "rx"]
 SEASONS = ["winter", "spring", "summer", "fall"]
 DEFAULT_END = pd.Timestamp("2026-12-01", tz="UTC")
 
+# [ingest] settings matching the raw file write_synthetic produces (the default config targets the
+# real Kaggle dump, which keys users by "username").
+SYNTHETIC_INGEST = {"source": "data/raw/ulist_anime.parquet", "user_col": "user_id",
+                    "sample_users": 0, "min_user_entries": 3}
+
 
 @dataclass
 class SyntheticData:
