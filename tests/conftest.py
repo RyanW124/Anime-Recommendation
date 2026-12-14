@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 
-os.environ["CUDA_VISIBLE_DEVICES"] = ""      # hide the GPU before torch is imported anywhere
+# hide the GPU before torch is imported anywhere ("-1", not "": on Windows an empty value
+# unsets the variable and CUDA stays visible)
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 os.environ.setdefault("MAL_CLIENT_ID", "test-client-id")
 
 from pathlib import Path  # noqa: E402
