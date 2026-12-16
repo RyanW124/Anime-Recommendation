@@ -12,9 +12,8 @@ dependencies = [
     "pandas",
     "pyarrow",
     "duckdb",
-    "polars",
     "scipy",
-    "scikit-learn",
+    "scikit-learn",  # not imported directly; required by lightgbm.LGBMRanker
     "lightgbm",
     "torch",
     "httpx",
@@ -24,7 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 text = ["sentence-transformers"]
-dev = ["pytest"]
+dev = ["pytest", "ruff"]
 
 [project.scripts]
 animerec = "animerec.cli:main"
@@ -38,3 +37,17 @@ addopts = "-q -m 'not network'"
 markers = [
     "network: test makes real MAL API calls (deselected by default)",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["animerec"]
+
+[tool.ruff.format]
+quote-style = "double"

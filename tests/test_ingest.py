@@ -1,4 +1,5 @@
 """Tests for animerec.data.ingest (DuckDB raw dump -> canonical interactions)."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,12 +26,13 @@ def _check_schema(df: pd.DataFrame) -> None:
     assert df["score"].between(0, 10).all()
     assert not df.duplicated(["user_key", "anime_id"]).any()
     keys = np.sort(df["user_key"].unique())
-    assert np.array_equal(keys, np.arange(len(keys)))          # dense 0..U-1
+    assert np.array_equal(keys, np.arange(len(keys)))  # dense 0..U-1
 
 
 def _cfg(root: Path, **ingest_overrides):
-    return load_config({"ingest": {**SYNTHETIC_INGEST, "min_user_entries": 1, "max_user_entries": 0,
-                                   **ingest_overrides}}, root=root)
+    return load_config(
+        {"ingest": {**SYNTHETIC_INGEST, "min_user_entries": 1, "max_user_entries": 0, **ingest_overrides}}, root=root
+    )
 
 
 def test_ingest_synthetic_parquet(tiny_cfg, tiny_root, synthetic):
@@ -40,7 +42,7 @@ def test_ingest_synthetic_parquet(tiny_cfg, tiny_root, synthetic):
     raw = synthetic.raw
     assert summary["n_raw_rows"] == len(raw)
     assert summary["n_unknown_status"] == 0
-    assert summary["n_interactions"] == len(df) == len(raw)       # nothing filtered at min_user_entries=3
+    assert summary["n_interactions"] == len(df) == len(raw)  # nothing filtered at min_user_entries=3
     assert summary["n_users"] == raw["user_id"].nunique()
     # values survive the mapping: per-status counts and score sums are unchanged
     assert df["status"].value_counts().sort_index().tolist() == raw["status"].value_counts().sort_index().tolist()
@@ -56,20 +58,31 @@ def test_ingest_synthetic_parquet(tiny_cfg, tiny_root, synthetic):
 def test_ingest_csv_text_status_no_timestamps_no_watched(tmp_path):
     rows = [
         # user, anime, status, score
-        ("alice", 1, "Completed", 9), ("alice", 2, "watching", 0), ("alice", 3, "plan_to_watch", None),
-        ("alice", 4, "bogus", 7),                       # unknown status -> dropped, counted
-        ("bob", 1, "dropped", 3), ("bob", 2, " on_hold ", 11),   # out-of-range score -> 0
-        ("bob", 2, "completed", 8),                     # duplicate (user, anime) -> one row kept
+        ("alice", 1, "Completed", 9),
+        ("alice", 2, "watching", 0),
+        ("alice", 3, "plan_to_watch", None),
+        ("alice", 4, "bogus", 7),  # unknown status -> dropped, counted
+        ("bob", 1, "dropped", 3),
+        ("bob", 2, " on_hold ", 11),  # out-of-range score -> 0
+        ("bob", 2, "completed", 8),  # duplicate (user, anime) -> one row kept
         ("carol", 5, "completed", 7.0),
-        (None, 6, "completed", 7),                      # missing user -> dropped
+        (None, 6, "completed", 7),  # missing user -> dropped
     ]
     raw = pd.DataFrame(rows, columns=["user", "anime", "my_status", "my_score"])
     src = tmp_path / "data/raw/dump.csv"
     src.parent.mkdir(parents=True)
     raw.to_csv(src, index=False)
-    cfg = _cfg(tmp_path, source="data/raw/dump.csv", format="csv", user_col="user", anime_col="anime",
-               status_col="my_status", score_col="my_score", updated_col="",
-               watched_col="num_watched_episodes")      # configured but absent -> -1
+    cfg = _cfg(
+        tmp_path,
+        source="data/raw/dump.csv",
+        format="csv",
+        user_col="user",
+        anime_col="anime",
+        status_col="my_status",
+        score_col="my_score",
+        updated_col="",
+        watched_col="num_watched_episodes",
+    )  # configured but absent -> -1
     summary = ingest(cfg)
     df = _read_interactions(tmp_path)
     _check_schema(df)
@@ -80,7 +93,7 @@ def test_ingest_csv_text_status_no_timestamps_no_watched(tmp_path):
     assert summary["n_duplicates"] == 1
     assert summary["n_bad_score"] == 1
     assert summary["n_users"] == 3
-    assert len(df) == 6                                  # alice 3, bob 2, carol 1
+    assert len(df) == 6  # alice 3, bob 2, carol 1
     assert df["updated_at"].isna().all()
     assert (df["num_watched"] == -1).all()
     # text statuses are case/whitespace-insensitive
@@ -92,19 +105,30 @@ def test_ingest_csv_text_status_no_timestamps_no_watched(tmp_path):
 
 
 def test_ingest_numeric_float_status_and_epoch_timestamps(tmp_path):
-    raw = pd.DataFrame({
-        "uid": [10.0, 10.0, 10.0, 20.0, 20.0, 30.0],
-        "aid": [1, 2, 3, 1, 2, 3],
-        "st": [2.0, 6.0, np.nan, 4.0, 2.0, 1.0],       # NaN status -> unknown
-        "sc": [10, 0, 5, 4, 7, 8],
-        "ts": [1_600_000_000, 1_600_000_000_000, 1_500_000_000, 1_500_000_000, 1_700_000_000, 1_650_000_000],
-        "eps": [12, 0, 3, 2, 24, 5],
-    })
+    raw = pd.DataFrame(
+        {
+            "uid": [10.0, 10.0, 10.0, 20.0, 20.0, 30.0],
+            "aid": [1, 2, 3, 1, 2, 3],
+            "st": [2.0, 6.0, np.nan, 4.0, 2.0, 1.0],  # NaN status -> unknown
+            "sc": [10, 0, 5, 4, 7, 8],
+            "ts": [1_600_000_000, 1_600_000_000_000, 1_500_000_000, 1_500_000_000, 1_700_000_000, 1_650_000_000],
+            "eps": [12, 0, 3, 2, 24, 5],
+        }
+    )
     src = tmp_path / "dump.parquet"
     raw.to_parquet(src, index=False)
-    cfg = _cfg(tmp_path, source=str(src), format="parquet", user_col="uid", anime_col="aid",
-               status_col="st", score_col="sc", updated_col="ts", watched_col="eps",
-               status_map={"1": 1, "2": 2, "4": 4, "6": 6})
+    cfg = _cfg(
+        tmp_path,
+        source=str(src),
+        format="parquet",
+        user_col="uid",
+        anime_col="aid",
+        status_col="st",
+        score_col="sc",
+        updated_col="ts",
+        watched_col="eps",
+        status_map={"1": 1, "2": 2, "4": 4, "6": 6},
+    )
     summary = ingest(cfg)
     df = _read_interactions(tmp_path)
     _check_schema(df)
@@ -150,14 +174,23 @@ def test_ingest_user_sample_is_deterministic(tmp_path, synthetic):
 
 
 def test_ingest_writes_usernames(tmp_path):
-    raw = pd.DataFrame({"user_id": [1, 1, 2, 2, 3], "anime_id": [5, 6, 5, 7, 8],
-                        "status": [2, 2, 1, 6, 2], "score": [8, 7, 0, 0, 9]})
+    raw = pd.DataFrame(
+        {"user_id": [1, 1, 2, 2, 3], "anime_id": [5, 6, 5, 7, 8], "status": [2, 2, 1, 6, 2], "score": [8, 7, 0, 0, 9]}
+    )
     (tmp_path / "data/raw").mkdir(parents=True)
     raw.to_parquet(tmp_path / "data/raw/list.parquet", index=False)
     pd.DataFrame({"uid": [1, 2, 3, 3], "name": ["ann", "ben", "cat", "cat"]}).to_csv(
-        tmp_path / "data/raw/profiles.csv", index=False)
-    cfg = _cfg(tmp_path, source="data/raw/list.parquet", updated_col="", watched_col="",
-               username_source="data/raw/profiles.csv", username_user_col="uid", username_col="name")
+        tmp_path / "data/raw/profiles.csv", index=False
+    )
+    cfg = _cfg(
+        tmp_path,
+        source="data/raw/list.parquet",
+        updated_col="",
+        watched_col="",
+        username_source="data/raw/profiles.csv",
+        username_user_col="uid",
+        username_col="name",
+    )
     summary = ingest(cfg)
     assert summary["users_written"]
     users = pd.read_parquet(tmp_path / "data/processed/users.parquet")
@@ -187,7 +220,7 @@ def test_inspect_raw_parquet(tiny_root, synthetic):
     assert f"Rows: {len(synthetic.raw):,}" in report
     for col in synthetic.raw.columns:
         assert col in report
-    assert "values:" in report                  # status / score value counts are shown
+    assert "values:" in report  # status / score value counts are shown
     assert "null" in report and "distinct" in report
 
 
@@ -201,15 +234,22 @@ def test_inspect_raw_csv(tmp_path):
 
 
 def test_ingest_csv_iso_timestamps(tmp_path):
-    raw = pd.DataFrame({"user_id": [1, 1, 2], "anime_id": [10, 11, 10], "status": [2, 2, 4], "score": [7, 8, 2],
-                        "updated_at": ["2024-01-02 03:04:05+00:00", "2024-01-02T05:04:05+02:00", "not a date"],
-                        "num_watched_episodes": [12, 3, ""]})
+    raw = pd.DataFrame(
+        {
+            "user_id": [1, 1, 2],
+            "anime_id": [10, 11, 10],
+            "status": [2, 2, 4],
+            "score": [7, 8, 2],
+            "updated_at": ["2024-01-02 03:04:05+00:00", "2024-01-02T05:04:05+02:00", "not a date"],
+            "num_watched_episodes": [12, 3, ""],
+        }
+    )
     (tmp_path / "data/raw").mkdir(parents=True)
     raw.to_csv(tmp_path / "data/raw/dump.csv", index=False)
     ingest(_cfg(tmp_path, source="data/raw/dump.csv", format="csv"))
     df = _read_interactions(tmp_path)
     _check_schema(df)
     t = pd.Timestamp("2024-01-02 03:04:05", tz="UTC")
-    assert (df["updated_at"] == t).sum() == 2                 # offsets are normalised to UTC
-    assert df["updated_at"].isna().sum() == 1                 # unparseable -> null, row kept
+    assert (df["updated_at"] == t).sum() == 2  # offsets are normalised to UTC
+    assert df["updated_at"].isna().sum() == 1  # unparseable -> null, row kept
     assert sorted(df["num_watched"].tolist()) == [-1, 3, 12]

@@ -19,12 +19,13 @@ Leakage rules enforced here:
 
 All heavy lifting is vectorised NumPy over the interaction arrays.
 """
+
 from __future__ import annotations
 
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -45,7 +46,7 @@ ITEM_STATS_SHRINK = 10.0
 RECENT_DAYS = 180
 
 _TRAIN, _RANKER, _TEST = 0, 1, 2
-_NAT = np.iinfo(np.int64).min            # numpy's NaT as int64
+_NAT = np.iinfo(np.int64).min  # numpy's NaT as int64
 _EPOCH = pd.Timestamp("1970-01-01", tz="UTC")
 _SEASON_MONTH = {"winter": 1, "spring": 4, "summer": 7, "fall": 10}
 
@@ -53,6 +54,7 @@ _SEASON_MONTH = {"winter": 1, "spring": 4, "summer": 7, "fall": 10}
 # ---------------------------------------------------------------------------
 # Split object
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class Split:
@@ -72,8 +74,13 @@ class Split:
         return pd.read_parquet(self.root / "train.parquet")
 
     def train_data(self) -> TrainData:
-        return TrainData(interactions=self.train(), items=self.items, item_stats=self.item_stats,
-                         n_items=self.n_items, meta=dict(self.meta))
+        return TrainData(
+            interactions=self.train(),
+            items=self.items,
+            item_stats=self.item_stats,
+            n_items=self.n_items,
+            meta=dict(self.meta),
+        )
 
     def history_frame(self, fold: str) -> pd.DataFrame:
         """The fold's history rows (sorted by user_key, then oldest -> newest)."""
@@ -117,8 +124,10 @@ def histories_from_frame(df: pd.DataFrame) -> list[UserHistory]:
     score = df["score"].to_numpy(np.int8)
     uniq, starts = np.unique(users, return_index=True)
     bounds = np.append(starts, len(users))
-    return [UserHistory(item[a:b], status[a:b], score[a:b], user_key=int(u))
-            for u, a, b in zip(uniq, bounds[:-1], bounds[1:])]
+    return [
+        UserHistory(item[a:b], status[a:b], score[a:b], user_key=int(u))
+        for u, a, b in zip(uniq, bounds[:-1], bounds[1:], strict=True)
+    ]
 
 
 def load_split(split_dir: Path | str) -> Split:
@@ -136,9 +145,15 @@ def load_split(split_dir: Path | str) -> Split:
 # Item statistics
 # ---------------------------------------------------------------------------
 
-def compute_item_stats(train: pd.DataFrame, n_items: int, ref_ts: pd.Timestamp | None,
-                       shrink: float = ITEM_STATS_SHRINK, recent_days: int = RECENT_DAYS,
-                       global_mean: float | None = None) -> pd.DataFrame:
+
+def compute_item_stats(
+    train: pd.DataFrame,
+    n_items: int,
+    ref_ts: pd.Timestamp | None,
+    shrink: float = ITEM_STATS_SHRINK,
+    recent_days: int = RECENT_DAYS,
+    global_mean: float | None = None,
+) -> pd.DataFrame:
     """Per-item statistics from ``train`` rows only (never from eval users or post-cutoff rows).
 
     Columns: item_idx, n_list, n_scored, mean_score (shrunk towards the global mean
@@ -169,22 +184,25 @@ def compute_item_stats(train: pd.DataFrame, n_items: int, ref_ts: pd.Timestamp |
         in_window = (ts != _NAT) & (ts >= lo) & (ts < hi)
         recent = np.bincount(item[in_window], minlength=n_items).astype(np.float64)
 
-    return pd.DataFrame({
-        "item_idx": np.arange(n_items, dtype=np.int32),
-        "n_list": n_list.astype(np.int32),
-        "n_scored": n_scored.astype(np.int32),
-        "mean_score": mean_score.astype(np.float32),
-        "completion_rate": rate(Status.COMPLETED).astype(np.float32),
-        "drop_rate": rate(Status.DROPPED).astype(np.float32),
-        "ptw_rate": rate(Status.PLAN_TO_WATCH).astype(np.float32),
-        "log_pop": np.log1p(n_list).astype(np.float32),
-        "recent_pop": np.log1p(recent).astype(np.float32),
-    })
+    return pd.DataFrame(
+        {
+            "item_idx": np.arange(n_items, dtype=np.int32),
+            "n_list": n_list.astype(np.int32),
+            "n_scored": n_scored.astype(np.int32),
+            "mean_score": mean_score.astype(np.float32),
+            "completion_rate": rate(Status.COMPLETED).astype(np.float32),
+            "drop_rate": rate(Status.DROPPED).astype(np.float32),
+            "ptw_rate": rate(Status.PLAN_TO_WATCH).astype(np.float32),
+            "log_pop": np.log1p(n_list).astype(np.float32),
+            "recent_pop": np.log1p(recent).astype(np.float32),
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _to_utc(ts) -> pd.Timestamp:
     t = pd.Timestamp(ts)
@@ -270,14 +288,18 @@ def parse_start_period(anime: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
             end.loc[is_month] = start.loc[is_month] + pd.DateOffset(months=1)
     if "start_year" in anime:
         year = pd.to_numeric(anime["start_year"], errors="coerce").fillna(-1).astype(np.int64)
-        season = (anime["start_season"].astype("string").str.lower().map(_SEASON_MONTH)
-                  if "start_season" in anime else pd.Series(np.nan, index=anime.index))
+        season = (
+            anime["start_season"].astype("string").str.lower().map(_SEASON_MONTH)
+            if "start_season" in anime
+            else pd.Series(np.nan, index=anime.index)
+        )
         has_season = pd.to_numeric(season, errors="coerce").notna()
         month = pd.to_numeric(season, errors="coerce").fillna(1).astype(np.int64)
         ok = (year >= 1900) & start.isna()
         if ok.any():
-            fallback = pd.to_datetime(pd.DataFrame({"year": year[ok], "month": month[ok], "day": 1}),
-                                      utc=True).dt.as_unit("us")
+            fallback = pd.to_datetime(
+                pd.DataFrame({"year": year[ok], "month": month[ok], "day": 1}), utc=True
+            ).dt.as_unit("us")
             seasonal = has_season[ok].to_numpy(bool)
             fb_end = fallback + pd.DateOffset(years=1)
             fb_end[seasonal] = fallback[seasonal] + pd.DateOffset(months=3)
@@ -295,44 +317,55 @@ def _item_index(anime: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     period (:func:`parse_start_period`; equal to ``start_ts`` for precise dates).
     """
     cat = anime.drop_duplicates("anime_id").sort_values("anime_id", kind="stable").reset_index(drop=True)
-    media = cat["media_type"].astype("string").str.lower() if "media_type" in cat else pd.Series(
-        pd.NA, index=cat.index, dtype="string")
+    media = (
+        cat["media_type"].astype("string").str.lower()
+        if "media_type" in cat
+        else pd.Series(pd.NA, index=cat.index, dtype="string")
+    )
     start, end = parse_start_period(cat)
-    items = pd.DataFrame({
-        "item_idx": np.arange(len(cat), dtype=np.int32),
-        "anime_id": cat["anime_id"].to_numpy(np.int32),
-        "start_ts": start.reset_index(drop=True),
-        "recommendable": (~media.fillna("unknown").isin(NON_RECOMMENDABLE_MEDIA)).to_numpy(bool),
-    })
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(len(cat), dtype=np.int32),
+            "anime_id": cat["anime_id"].to_numpy(np.int32),
+            "start_ts": start.reset_index(drop=True),
+            "recommendable": (~media.fillna("unknown").isin(NON_RECOMMENDABLE_MEDIA)).to_numpy(bool),
+        }
+    )
     return items, end.reset_index(drop=True)
 
 
-def _rows_frame(idx: np.ndarray, user: np.ndarray, item: np.ndarray, status: np.ndarray,
-                score: np.ndarray, ts: np.ndarray) -> pd.DataFrame:
+def _rows_frame(
+    idx: np.ndarray, user: np.ndarray, item: np.ndarray, status: np.ndarray, score: np.ndarray, ts: np.ndarray
+) -> pd.DataFrame:
     """Row table for ``idx`` sorted by user_key, then time (NaT first), then item_idx."""
     sel_u, sel_i, sel_t = user[idx], item[idx], ts[idx]
     order = np.lexsort((sel_i, sel_t, sel_u))
     idx = idx[order]
-    return pd.DataFrame({
-        "user_key": user[idx].astype(np.int32),
-        "item_idx": item[idx].astype(np.int32),
-        "status": status[idx].astype(np.int8),
-        "score": score[idx].astype(np.int8),
-        "updated_at": _us_to_series(ts[idx]),
-    })
+    return pd.DataFrame(
+        {
+            "user_key": user[idx].astype(np.int32),
+            "item_idx": item[idx].astype(np.int32),
+            "status": status[idx].astype(np.int8),
+            "score": score[idx].astype(np.int8),
+            "updated_at": _us_to_series(ts[idx]),
+        }
+    )
 
 
-def _targets_frame(idx: np.ndarray, user: np.ndarray, item: np.ndarray, status: np.ndarray,
-                   score: np.ndarray, g: np.ndarray) -> pd.DataFrame:
+def _targets_frame(
+    idx: np.ndarray, user: np.ndarray, item: np.ndarray, status: np.ndarray, score: np.ndarray, g: np.ndarray
+) -> pd.DataFrame:
     order = np.lexsort((item[idx], user[idx]))
     idx = idx[order]
-    return pd.DataFrame({
-        "user_key": user[idx].astype(np.int32),
-        "item_idx": item[idx].astype(np.int32),
-        "status": status[idx].astype(np.int8),
-        "score": score[idx].astype(np.int8),
-        "grade": g[idx].astype(np.int8),
-    })
+    return pd.DataFrame(
+        {
+            "user_key": user[idx].astype(np.int32),
+            "item_idx": item[idx].astype(np.int32),
+            "status": status[idx].astype(np.int8),
+            "score": score[idx].astype(np.int8),
+            "grade": g[idx].astype(np.int8),
+        }
+    )
 
 
 def _holdout_ranks(user: np.ndarray, key: np.ndarray) -> np.ndarray:
@@ -349,6 +382,7 @@ def _holdout_ranks(user: np.ndarray, key: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # build_split
 # ---------------------------------------------------------------------------
+
 
 def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None) -> Split:
     """Build and write a split from ``interactions.parquet`` + ``anime.parquet``.
@@ -384,9 +418,11 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
         out_dir = base if cold_seasons == 0 else base.parent / f"split_cold{cold_seasons}"
     out_dir = Path(out_dir)
     if cold_seasons > 0 and out_dir.resolve() == cfg.path("split").resolve():
-        raise ValueError(f"refusing to write a cold_seasons={cold_seasons} split over the main split "
-                         f"{out_dir}: every trained artifact is paired with it. Use another directory "
-                         f"(default {cfg.path('split').parent / f'split_cold{cold_seasons}'}).")
+        raise ValueError(
+            f"refusing to write a cold_seasons={cold_seasons} split over the main split "
+            f"{out_dir}: every trained artifact is paired with it. Use another directory "
+            f"(default {cfg.path('split').parent / f'split_cold{cold_seasons}'})."
+        )
 
     processed = cfg.path("processed")
     inter = pd.read_parquet(processed / "interactions.parquet", columns=ROW_COLS[:1] + ["anime_id"] + ROW_COLS[2:])
@@ -402,8 +438,11 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
     known = (pos < n_items) & (catalogue_ids[pos_c] == aid) if n_items else np.zeros(len(aid), bool)
     n_unknown = int((~known).sum())
     if n_unknown:
-        log.warning("build_split: dropped %d interactions (%d distinct anime) not in the catalogue",
-                    n_unknown, len(np.unique(aid[~known])))
+        log.warning(
+            "build_split: dropped %d interactions (%d distinct anime) not in the catalogue",
+            n_unknown,
+            len(np.unique(aid[~known])),
+        )
     user = inter["user_key"].to_numpy(np.int64)[known]
     item = pos_c[known].astype(np.int64)
     status = inter["status"].to_numpy(np.int8)[known]
@@ -412,13 +451,13 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
     del inter, aid, pos, pos_c, known
     has_ts = bool((ts != _NAT).any())
     if mode == "temporal" and not has_ts:
-        raise ValueError("temporal split needs updated_at timestamps; this dump has none. "
-                         "Set [split] mode = 'random'.")
+        raise ValueError("temporal split needs updated_at timestamps; this dump has none. Set [split] mode = 'random'.")
 
     # --- folds ---------------------------------------------------------------------
     n_users = int(user.max()) + 1 if len(user) else 0
-    user_fold = assign_folds(np.arange(n_users), float(sc.get("test_user_frac", 0.1)),
-                             float(sc.get("ranker_user_frac", 0.1)), seed)
+    user_fold = assign_folds(
+        np.arange(n_users), float(sc.get("test_user_frac", 0.1)), float(sc.get("ranker_user_frac", 0.1)), seed
+    )
     fold = user_fold[user]
     pre = (ts == _NAT) | (ts < t_us) if mode == "temporal" else np.ones(len(user), bool)
 
@@ -436,8 +475,12 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
     if cold_seasons > 0:
         lo = _to_us(cutoff - pd.DateOffset(months=3 * cold_seasons))
         cold_item = started_before & (start_us >= lo)
-        log.info("build_split: forcing %d items cold (start in the %d months before %s)",
-                 int(cold_item.sum()), 3 * cold_seasons, cutoff.date())
+        log.info(
+            "build_split: forcing %d items cold (start in the %d months before %s)",
+            int(cold_item.sum()),
+            3 * cold_seasons,
+            cutoff.date(),
+        )
 
     # --- train rows and item index -----------------------------------------------------
     train_mask = (fold == _TRAIN) & pre & ~cold_item[item]
@@ -463,7 +506,7 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
     eligible_item = aired & recommendable
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "meta.json").unlink(missing_ok=True)       # an interrupted rebuild must not look complete
+    (out_dir / "meta.json").unlink(missing_ok=True)  # an interrupted rebuild must not look complete
     counts: dict[str, int] = {}
     for name, code in (("ranker", _RANKER), ("test", _TEST)):
         rows = np.flatnonzero(fold == code)
@@ -488,10 +531,12 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
         ok_user = (n_hist_u >= min_history) & (n_tgt_u >= 1)
         hist_idx = np.flatnonzero(hist & ok_user[user])
         tgt_idx = np.flatnonzero(tgt & ok_user[user])
-        _rows_frame(hist_idx, user, item, status, score, ts).to_parquet(out_dir / f"{name}_history.parquet",
-                                                                       index=False)
-        _targets_frame(tgt_idx, user, item, status, score, g).to_parquet(out_dir / f"{name}_targets.parquet",
-                                                                        index=False)
+        _rows_frame(hist_idx, user, item, status, score, ts).to_parquet(
+            out_dir / f"{name}_history.parquet", index=False
+        )
+        _targets_frame(tgt_idx, user, item, status, score, g).to_parquet(
+            out_dir / f"{name}_targets.parquet", index=False
+        )
         counts[f"n_{name}_users"] = int(ok_user.sum())
         counts[f"n_{name}_users_ineligible"] = int(((user_fold == code) & ~ok_user).sum())
         counts[f"n_{name}_history_rows"] = len(hist_idx)
@@ -515,7 +560,7 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
         "n_test_users": counts["n_test_users"],
         "cold_seasons": cold_seasons,
         "cold_items": np.flatnonzero(cold_item).astype(int).tolist(),
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "min_history": min_history,
         "min_item_users": min_item_users,
         "n_train_rows": len(train_idx),
@@ -527,7 +572,17 @@ def build_split(cfg: Config, cold_seasons: int = 0, out_dir: Path | None = None)
     tmp = out_dir / "meta.json.tmp"
     tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     tmp.replace(out_dir / "meta.json")
-    log.info("build_split (%s, cutoff %s, cold_seasons=%d): %d train rows, %d/%d/%d train/ranker/test users, "
-             "%d items (%d warm)", mode, cutoff.date(), cold_seasons, meta["n_train_rows"],
-             meta["n_train_users"], meta["n_ranker_users"], meta["n_test_users"], n_items, meta["n_warm_items"])
+    log.info(
+        "build_split (%s, cutoff %s, cold_seasons=%d): %d train rows, %d/%d/%d train/ranker/test users, "
+        "%d items (%d warm)",
+        mode,
+        cutoff.date(),
+        cold_seasons,
+        meta["n_train_rows"],
+        meta["n_train_users"],
+        meta["n_ranker_users"],
+        meta["n_test_users"],
+        n_items,
+        meta["n_warm_items"],
+    )
     return Split(root=out_dir, meta=meta, items=items, item_stats=item_stats)

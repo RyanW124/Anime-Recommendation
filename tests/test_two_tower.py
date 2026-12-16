@@ -3,6 +3,7 @@
 The data and feature tables are built directly from the synthetic generator so
 these tests do not depend on ``animerec.data.splits`` / ``animerec.data.features``.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -23,8 +24,19 @@ from animerec.models.two_tower import (
     resolve_device,
 )
 
-TT_CFG = {"dim": 16, "id_dim": 8, "text_dim": 8, "epochs": 2, "batch_users": 64, "max_history": 50,
-          "cold_min_interactions": 5, "device": "cpu", "lr": 0.01, "temperature": 0.1, "seed": 0}
+TT_CFG = {
+    "dim": 16,
+    "id_dim": 8,
+    "text_dim": 8,
+    "epochs": 2,
+    "batch_users": 64,
+    "max_history": 50,
+    "cold_min_interactions": 5,
+    "device": "cpu",
+    "lr": 0.01,
+    "temperature": 0.1,
+    "seed": 0,
+}
 
 
 @dataclass
@@ -62,21 +74,31 @@ def _features(anime: pd.DataFrame, n_train: np.ndarray, seed: int = 0) -> FakeIt
     s_of = {s: i + 1 for i, s in enumerate(STUDIOS)}
     genre_idx = np.zeros((n, 4), dtype=np.int64)
     for i, gs in enumerate(anime["genres"]):
-        genre_idx[i, :len(gs)] = [g_of[g] for g in gs]
+        genre_idx[i, : len(gs)] = [g_of[g] for g in gs]
     studio_idx = np.array([[s_of[s[0]]] for s in anime["studios"]], dtype=np.int64)
     year = anime["start_year"].to_numpy()
-    cat = {"source": _codes(anime["source"]), "media_type": _codes(anime["media_type"]),
-           "rating": _codes(anime["rating"]), "season": _codes(anime["start_season"]),
-           "year_bucket": (year - year.min() + 1).astype(np.int64),
-           "episodes_bucket": np.digitize(anime["num_episodes"], [2, 7, 14, 27]).astype(np.int64) + 1}
+    cat = {
+        "source": _codes(anime["source"]),
+        "media_type": _codes(anime["media_type"]),
+        "rating": _codes(anime["rating"]),
+        "season": _codes(anime["start_season"]),
+        "year_bucket": (year - year.min() + 1).astype(np.int64),
+        "episodes_bucket": np.digitize(anime["num_episodes"], [2, 7, 14, 27]).astype(np.int64) + 1,
+    }
     numeric = np.stack([np.log1p(n_train), np.log1p(anime["num_episodes"].to_numpy())], 1).astype(np.float32)
     numeric = (numeric - numeric.mean(0)) / (numeric.std(0) + 1e-6)
     multi_hot = np.zeros((n, len(GENRES) + 1), dtype=np.float32)
     np.put_along_axis(multi_hot, genre_idx, 1.0, axis=1)
     text = (multi_hot[:, 1:] @ np.random.default_rng(seed).normal(size=(len(GENRES), 8))).astype(np.float32)
-    return FakeItemFeatures(genre_idx, studio_idx, cat, numeric, text,
-                            vocab={"genres": ["<pad>", *GENRES], "studios": ["<pad>", *STUDIOS]},
-                            numeric_names=["log_pop", "log_episodes"])
+    return FakeItemFeatures(
+        genre_idx,
+        studio_idx,
+        cat,
+        numeric,
+        text,
+        vocab={"genres": ["<pad>", *GENRES], "studios": ["<pad>", *STUDIOS]},
+        numeric_names=["log_pop", "log_episodes"],
+    )
 
 
 @pytest.fixture(scope="module")
@@ -85,10 +107,15 @@ def data(synthetic) -> Data:
     raw, anime = synthetic.raw, synthetic.anime.sort_values("anime_id").reset_index(drop=True)
     n_items = len(anime)
     item_of = pd.Series(np.arange(n_items), index=anime["anime_id"].to_numpy())
-    df = pd.DataFrame({"user_key": (raw["user_id"] - 1).astype(np.int32),
-                       "item_idx": item_of.loc[raw["anime_id"]].to_numpy().astype(np.int32),
-                       "status": raw["status"].astype(np.int8), "score": raw["score"].astype(np.int8),
-                       "updated_at": raw["updated_at"]}).sort_values(["user_key", "updated_at"])
+    df = pd.DataFrame(
+        {
+            "user_key": (raw["user_id"] - 1).astype(np.int32),
+            "item_idx": item_of.loc[raw["anime_id"]].to_numpy().astype(np.int32),
+            "status": raw["status"].astype(np.int8),
+            "score": raw["score"].astype(np.int8),
+            "updated_at": raw["updated_at"],
+        }
+    ).sort_values(["user_key", "updated_at"])
     is_eval = df["user_key"] % 5 == 0
     train = df[~is_eval].reset_index(drop=True)
     ev = df[is_eval].reset_index(drop=True)
@@ -103,22 +130,36 @@ def data(synthetic) -> Data:
     is_target = (ev["grade"].to_numpy() >= 1) & (rng.random(len(ev)) < 0.3)
     hist, tgt = ev[~is_target], ev[is_target]
     tgt = tgt[tgt["user_key"].isin(hist["user_key"])]
-    histories = [UserHistory(g["item_idx"].to_numpy(), g["status"].to_numpy(), g["score"].to_numpy(), int(u))
-                 for u, g in hist.groupby("user_key") if u in set(tgt["user_key"])]
+    histories = [
+        UserHistory(g["item_idx"].to_numpy(), g["status"].to_numpy(), g["score"].to_numpy(), int(u))
+        for u, g in hist.groupby("user_key")
+        if u in set(tgt["user_key"])
+    ]
 
     n_train = np.bincount(train["item_idx"], minlength=n_items)
-    items = pd.DataFrame({"item_idx": np.arange(n_items), "anime_id": anime["anime_id"], "n_train": n_train,
-                          "is_warm": n_train >= 5, "aired_before_cutoff": True, "recommendable": True})
-    item_stats = pd.DataFrame({"item_idx": np.arange(n_items), "n_list": n_train,
-                               "log_pop": np.log1p(n_train)})
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(n_items),
+            "anime_id": anime["anime_id"],
+            "n_train": n_train,
+            "is_warm": n_train >= 5,
+            "aired_before_cutoff": True,
+            "recommendable": True,
+        }
+    )
+    item_stats = pd.DataFrame({"item_idx": np.arange(n_items), "n_list": n_train, "log_pop": np.log1p(n_train)})
     td = TrainData(train, items, item_stats, n_items, meta={"global_mean": gm})
-    return Data(td, _features(anime, n_train), histories,
-                tgt[["user_key", "item_idx", "status", "score", "grade"]].reset_index(drop=True))
+    return Data(
+        td,
+        _features(anime, n_train),
+        histories,
+        tgt[["user_key", "item_idx", "status", "score", "grade"]].reset_index(drop=True),
+    )
 
 
 @pytest.fixture(scope="module")
 def trained(data: Data) -> TwoTowerRecommender:
-    cfg = dict(TT_CFG, epochs=12, patience=4, val_k=20)   # recall@100 saturates with 150 items
+    cfg = dict(TT_CFG, epochs=12, patience=4, val_k=20)  # recall@100 saturates with 150 items
     return TwoTowerRecommender(cfg, data.features).fit(data.train, data.eval_histories, data.eval_targets)
 
 
@@ -138,10 +179,10 @@ def _recall_at_k(scores: np.ndarray, data: Data, k: int) -> float:
 def test_device_resolution(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     assert resolve_device("auto").type == "cpu"
-    assert resolve_device("cuda").type == "cpu"     # falls back with a warning
+    assert resolve_device("cuda").type == "cpu"  # falls back with a warning
     assert resolve_device("cpu").type == "cpu"
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    assert resolve_device("auto").type == "cuda"    # resolution only; nothing is allocated
+    assert resolve_device("auto").type == "cuda"  # resolution only; nothing is allocated
 
 
 def test_shapes_and_protocol(trained: TwoTowerRecommender, data: Data):
@@ -162,28 +203,31 @@ def test_loss_masks_history_and_other_targets():
     torch.manual_seed(0)
     logits = torch.randn(2, 6, requires_grad=True)
     mask = torch.zeros(2, 6, dtype=torch.bool)
-    mask[0, [0, 1, 2]] = True          # row 0: history item 0, targets 1 and 2
-    mask[1, [3, 4]] = True             # row 1: history item 3, target 4
+    mask[0, [0, 1, 2]] = True  # row 0: history item 0, targets 1 and 2
+    mask[1, [3, 4]] = True  # row 1: history item 3, target 4
     tgt_row, tgt_col = torch.tensor([0, 0, 1]), torch.tensor([1, 2, 4])
     w = torch.tensor([1.0, 0.0, 1.0])  # target (0, 2) weighted 0: must not act as a negative for (0, 1)
     loss = multi_positive_softmax_loss(logits, mask, tgt_row, tgt_col, w)
     loss.backward()
     g = logits.grad
-    assert g[0, 0] == 0 and g[1, 3] == 0           # history items: no gradient as negatives
-    assert g[0, 2] == 0                            # other target: no gradient as a negative
-    assert g[0, 1] < 0 and g[1, 4] < 0             # targets pushed up
-    assert (g[0, 3:] > 0).all() and (g[1, [0, 1, 2, 5]] > 0).all()   # negatives pushed down
+    assert g[0, 0] == 0 and g[1, 3] == 0  # history items: no gradient as negatives
+    assert g[0, 2] == 0  # other target: no gradient as a negative
+    assert g[0, 1] < 0 and g[1, 4] < 0  # targets pushed up
+    assert (g[0, 3:] > 0).all() and (g[1, [0, 1, 2, 5]] > 0).all()  # negatives pushed down
 
     # value check: softplus(logsumexp(negatives) - s_t), averaged over weighted targets
     x = logits.detach()
-    exp = (torch.nn.functional.softplus(torch.logsumexp(x[0, 3:], 0) - x[0, 1])
-           + torch.nn.functional.softplus(torch.logsumexp(x[1, [0, 1, 2, 5]], 0) - x[1, 4])) / 2
+    exp = (
+        torch.nn.functional.softplus(torch.logsumexp(x[0, 3:], 0) - x[0, 1])
+        + torch.nn.functional.softplus(torch.logsumexp(x[1, [0, 1, 2, 5]], 0) - x[1, 4])
+    ) / 2
     assert torch.isclose(loss.detach(), exp)
 
     # a row with every item masked contributes zero loss and finite gradients
     logits2 = torch.randn(1, 3, requires_grad=True)
-    loss2 = multi_positive_softmax_loss(logits2, torch.ones(1, 3, dtype=torch.bool), torch.tensor([0]),
-                                        torch.tensor([1]), torch.tensor([1.0]))
+    loss2 = multi_positive_softmax_loss(
+        logits2, torch.ones(1, 3, dtype=torch.bool), torch.tensor([0]), torch.tensor([1]), torch.tensor([1.0])
+    )
     loss2.backward()
     assert torch.isfinite(loss2) and torch.isfinite(logits2.grad).all()
 
@@ -192,7 +236,7 @@ def test_sample_batch_splits_targets_from_history(data: Data):
     arr = _prepare_train(data.train.interactions, data.train.n_items, data.train.meta["global_mean"])
     users = arr.users[:32]
     b = _sample_batch(arr, users, np.random.default_rng(0), 0.2, 64, 50, grade_weighted=False)
-    assert set(np.unique(b.tgt_row)) == set(range(len(users)))          # every user has >= 1 target
+    assert set(np.unique(b.tgt_row)) == set(range(len(users)))  # every user has >= 1 target
     np.testing.assert_allclose(np.bincount(b.tgt_row, weights=b.tgt_weight), 1.0, rtol=1e-6)
     items, _, _, mask = b.hist
     assert mask.shape[1] <= 50
@@ -206,7 +250,7 @@ def test_sample_batch_splits_targets_from_history(data: Data):
 def test_cold_items_are_content_only(data: Data):
     rec = TwoTowerRecommender(TT_CFG, data.features)
     n_train = data.train.items["n_train"].to_numpy().copy()
-    n_train[:10] = 0                                    # force some never-seen items
+    n_train[:10] = 0  # force some never-seen items
     rec.set_cold_items(n_train)
     cold = n_train < TT_CFG["cold_min_interactions"]
     assert cold.any() and (~cold).any()
@@ -216,13 +260,13 @@ def test_cold_items_are_content_only(data: Data):
         rec.model.item_tower.id_emb.weight.add_(torch.randn_like(rec.model.item_tower.id_emb.weight))
     rec._item_cache = None
     after = rec.item_vectors()
-    np.testing.assert_array_equal(before[cold], after[cold])     # cold: ID embedding ignored
-    assert not np.allclose(before[~cold], after[~cold])          # warm: ID embedding used
+    np.testing.assert_array_equal(before[cold], after[cold])  # cold: ID embedding ignored
+    assert not np.allclose(before[~cold], after[~cold])  # warm: ID embedding used
 
 
 def test_id_dropout_zeros_ids(data: Data):
     rec = TwoTowerRecommender(dict(TT_CFG, id_dropout=0.5), data.features)
-    rec.set_cold_items(np.full(data.train.n_items, 1000))       # all warm
+    rec.set_cold_items(np.full(data.train.n_items, 1000))  # all warm
     gen = torch.Generator().manual_seed(0)
     keep = rec._sample_id_keep(gen)
     assert keep.dtype == torch.bool and 0.3 < keep.float().mean() < 0.7
@@ -253,7 +297,7 @@ def test_stats_mode_hides_interaction_stats(data: Data, mode: str):
     col = data.features.numeric_names.index("log_pop")
     with torch.no_grad():
         before = tower(None).clone()
-        tower.numeric[:, col] += 3.0                     # perturb the interaction stat only
+        tower.numeric[:, col] += 3.0  # perturb the interaction stat only
         after = tower(None)
         tower.numeric[:, col] -= 3.0
     cold_t = torch.from_numpy(cold)
@@ -288,8 +332,9 @@ def test_beats_random_scorer(trained: TwoTowerRecommender, data: Data):
     k = 10
     model_recall = _recall_at_k(trained.score(data.eval_histories), data, k)
     rng = np.random.default_rng(0)
-    rand_recall = np.mean([_recall_at_k(rng.random((len(data.eval_histories), data.train.n_items)), data, k)
-                           for _ in range(3)])
+    rand_recall = np.mean(
+        [_recall_at_k(rng.random((len(data.eval_histories), data.train.n_items)), data, k) for _ in range(3)]
+    )
     print(f"two-tower recall@{k}={model_recall:.3f}, random={rand_recall:.3f}")
     assert model_recall > 2 * rand_recall, (model_recall, rand_recall)
 
@@ -306,18 +351,19 @@ def test_save_load_roundtrip(trained: TwoTowerRecommender, data: Data, tmp_path)
 
 def test_brand_new_user(trained: TwoTowerRecommender, data: Data):
     n = data.train.n_items
-    new = UserHistory(item_idx=[3, 17, 42, 99], status=[2, 2, 1, 4], score=[9, 8, 0, 3])   # user_key -1
+    new = UserHistory(item_idx=[3, 17, 42, 99], status=[2, 2, 1, 4], score=[9, 8, 0, 3])  # user_key -1
     other = UserHistory(item_idx=[5, 6, 7], status=[2, 2, 6], score=[10, 7, 0])
     empty = UserHistory(item_idx=[], status=[], score=[])
-    junk = UserHistory(item_idx=[n + 5, -1, 3], status=[2, 2, 2], score=[8, 8, 8])           # unknown ids ignored
+    junk = UserHistory(item_idx=[n + 5, -1, 3], status=[2, 2, 2], score=[8, 8, 8])  # unknown ids ignored
     s = trained.score([new, other, empty, junk])
     assert s.shape == (4, n) and np.isfinite(s).all()
     assert not np.allclose(s[0], s[1])
     np.testing.assert_allclose(trained.score([UserHistory([3], [2], [8])])[0], s[3], atol=1e-6)
     # long lists are truncated to the most recent max_history entries
     long = UserHistory(np.arange(n), np.full(n, 2), np.full(n, 7))
-    recent = UserHistory(np.arange(n - TT_CFG["max_history"], n), np.full(TT_CFG["max_history"], 2),
-                         np.full(TT_CFG["max_history"], 7))
+    recent = UserHistory(
+        np.arange(n - TT_CFG["max_history"], n), np.full(TT_CFG["max_history"], 2), np.full(TT_CFG["max_history"], 7)
+    )
     np.testing.assert_allclose(trained.score([long]), trained.score([recent]), atol=1e-6)
 
 

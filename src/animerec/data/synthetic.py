@@ -12,6 +12,7 @@ Planted structure the models should recover:
   * shows keep airing after the default cutoff (2025-07-01), so cold-start and
     temporal splits are exercised
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -20,9 +21,28 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-GENRES = ["Action", "Adventure", "Comedy", "Drama", "Fantasy", "Romance", "Sci-Fi",
-          "Slice of Life", "Sports", "Mystery", "Horror", "Psychological", "Mecha",
-          "Music", "Supernatural", "Isekai", "Shounen", "Seinen", "Shoujo", "School"]
+GENRES = [
+    "Action",
+    "Adventure",
+    "Comedy",
+    "Drama",
+    "Fantasy",
+    "Romance",
+    "Sci-Fi",
+    "Slice of Life",
+    "Sports",
+    "Mystery",
+    "Horror",
+    "Psychological",
+    "Mecha",
+    "Music",
+    "Supernatural",
+    "Isekai",
+    "Shounen",
+    "Seinen",
+    "Shoujo",
+    "School",
+]
 STUDIOS = [f"Studio {c}" for c in "ABCDEFGHIJKLMNOP"]
 SOURCES = ["manga", "light_novel", "original", "web_manga", "visual_novel", "game"]
 MEDIA = ["tv", "tv", "tv", "tv", "movie", "ova", "ona", "special", "music"]
@@ -32,21 +52,31 @@ DEFAULT_END = pd.Timestamp("2026-12-01", tz="UTC")
 
 # [ingest] settings matching the raw file write_synthetic produces (the default config targets the
 # real Kaggle dump, which keys users by "username").
-SYNTHETIC_INGEST = {"source": "data/raw/ulist_anime.parquet", "user_col": "user_id",
-                    "sample_users": 0, "min_user_entries": 3}
+SYNTHETIC_INGEST = {
+    "source": "data/raw/ulist_anime.parquet",
+    "user_col": "user_id",
+    "sample_users": 0,
+    "min_user_entries": 3,
+}
 
 
 @dataclass
 class SyntheticData:
-    raw: pd.DataFrame          # dump-like: user_id, anime_id, score, status, updated_at, num_watched_episodes
-    anime: pd.DataFrame        # canonical anime.parquet schema
-    relations: pd.DataFrame    # anime_id, related_id, relation_type
-    mal_recs: pd.DataFrame     # anime_id, rec_id, num_recommendations
-    item_factors: np.ndarray   # ground-truth latent item vectors (for debugging)
+    raw: pd.DataFrame  # dump-like: user_id, anime_id, score, status, updated_at, num_watched_episodes
+    anime: pd.DataFrame  # canonical anime.parquet schema
+    relations: pd.DataFrame  # anime_id, related_id, relation_type
+    mal_recs: pd.DataFrame  # anime_id, rec_id, num_recommendations
+    item_factors: np.ndarray  # ground-truth latent item vectors (for debugging)
 
 
-def generate(n_users: int = 3000, n_anime: int = 600, k: int = 8, seed: int = 0,
-             start_year: int = 2008, end: pd.Timestamp = DEFAULT_END) -> SyntheticData:
+def generate(
+    n_users: int = 3000,
+    n_anime: int = 600,
+    k: int = 8,
+    seed: int = 0,
+    start_year: int = 2008,
+    end: pd.Timestamp = DEFAULT_END,
+) -> SyntheticData:
     rng = np.random.default_rng(seed)
     n_g, n_s = len(GENRES), len(STUDIOS)
     genre_vec = rng.normal(size=(n_g, k))
@@ -83,31 +113,45 @@ def generate(n_users: int = 3000, n_anime: int = 600, k: int = 8, seed: int = 0,
         item_vec[i] = vec
         bias[i] = rng.normal(scale=1.0) + (0.5 if is_sequel else 0.0)
         media = "tv" if is_sequel else str(rng.choice(MEDIA))
-        n_eps = {"tv": int(rng.choice([12, 13, 24, 25, 50])), "movie": 1, "ova": int(rng.integers(1, 7)),
-                 "ona": int(rng.integers(6, 14)), "special": int(rng.integers(1, 4)), "music": 1}[media]
+        n_eps = {
+            "tv": int(rng.choice([12, 13, 24, 25, 50])),
+            "movie": 1,
+            "ova": int(rng.integers(1, 7)),
+            "ona": int(rng.integers(6, 14)),
+            "special": int(rng.integers(1, 4)),
+            "music": 1,
+        }[media]
         season = SEASONS[(start.month - 1) // 3]
-        airing = ("not_yet_aired" if start > end - pd.Timedelta(days=30)
-                  else "currently_airing" if start > end - pd.Timedelta(days=120) and media == "tv"
-                  else "finished_airing")
+        airing = (
+            "not_yet_aired"
+            if start > end - pd.Timedelta(days=30)
+            else "currently_airing"
+            if start > end - pd.Timedelta(days=120) and media == "tv"
+            else "finished_airing"
+        )
         rating = str(rng.choice(RATINGS))
-        rows.append({
-            "_g": g_idx, "_s": studio, "_start": start,
-            "anime_id": anime_id,
-            "title": f"Synthetic Anime {i}" + (" Season 2" if is_sequel else ""),
-            "media_type": media,
-            "airing_status": airing,
-            "num_episodes": n_eps,
-            "start_date": start.strftime("%Y-%m-%d"),
-            "start_year": start.year,
-            "start_season": season,
-            "source": str(rng.choice(SOURCES)),
-            "rating": rating,
-            "nsfw": "black" if rating == "rx" else "white",
-            "genres": [GENRES[g] for g in g_idx],
-            "studios": [STUDIOS[studio]],
-            "average_episode_duration": 1440 if media != "movie" else 6000,
-            "synopsis": f"A {' '.join(GENRES[g].lower() for g in g_idx)} story by {STUDIOS[studio]}.",
-        })
+        rows.append(
+            {
+                "_g": g_idx,
+                "_s": studio,
+                "_start": start,
+                "anime_id": anime_id,
+                "title": f"Synthetic Anime {i}" + (" Season 2" if is_sequel else ""),
+                "media_type": media,
+                "airing_status": airing,
+                "num_episodes": n_eps,
+                "start_date": start.strftime("%Y-%m-%d"),
+                "start_year": start.year,
+                "start_season": season,
+                "source": str(rng.choice(SOURCES)),
+                "rating": rating,
+                "nsfw": "black" if rating == "rx" else "white",
+                "genres": [GENRES[g] for g in g_idx],
+                "studios": [STUDIOS[studio]],
+                "average_episode_duration": 1440 if media != "movie" else 6000,
+                "synopsis": f"A {' '.join(GENRES[g].lower() for g in g_idx)} story by {STUDIOS[studio]}.",
+            }
+        )
         if is_sequel:
             relations.append((anime_id, rows[prequel_of[i]]["anime_id"], "prequel"))
             relations.append((rows[prequel_of[i]]["anime_id"], anime_id, "sequel"))
@@ -121,7 +165,10 @@ def generate(n_users: int = 3000, n_anime: int = 600, k: int = 8, seed: int = 0,
     user_taste = rng.normal(size=(n_users, k))
     user_offset = rng.normal(scale=0.8, size=n_users)
     activity = np.clip(rng.lognormal(mean=3.6, sigma=0.8, size=n_users), 8, 450).astype(int)
-    join = pd.Timestamp(f"{start_year}-06-01", tz="UTC").value + rng.random(n_users) * (end.value - pd.Timestamp(f"{start_year}-06-01", tz="UTC").value) * 0.8
+    join = (
+        pd.Timestamp(f"{start_year}-06-01", tz="UTC").value
+        + rng.random(n_users) * (end.value - pd.Timestamp(f"{start_year}-06-01", tz="UTC").value) * 0.8
+    )
     out = []
     norm = np.sqrt(k)
     for u in range(n_users):
@@ -164,8 +211,12 @@ def generate(n_users: int = 3000, n_anime: int = 600, k: int = 8, seed: int = 0,
     anime["num_scoring_users"] = anime["anime_id"].map(scored["size"]).fillna(0).astype("int32")
     anime["mean"] = anime["anime_id"].map(scored["mean"]).astype("float32")
     anime["popularity"] = anime["num_list_users"].rank(ascending=False, method="first").astype("int32")
-    for col, dtype in [("anime_id", "int32"), ("num_episodes", "int32"), ("start_year", "int32"),
-                       ("average_episode_duration", "int32")]:
+    for col, dtype in [
+        ("anime_id", "int32"),
+        ("num_episodes", "int32"),
+        ("start_year", "int32"),
+        ("average_episode_duration", "int32"),
+    ]:
         anime[col] = anime[col].astype(dtype)
 
     rel = pd.DataFrame(relations, columns=["anime_id", "related_id", "relation_type"]).drop_duplicates()
@@ -180,8 +231,13 @@ def generate(n_users: int = 3000, n_anime: int = 600, k: int = 8, seed: int = 0,
     mal_recs = co.rename(columns={"anime_id_x": "anime_id", "anime_id_y": "rec_id"}).astype("int32")
     mal_recs["num_recommendations"] = np.maximum(1, mal_recs["num_recommendations"] // 5).astype("int32")
 
-    return SyntheticData(raw=raw.reset_index(drop=True), anime=anime, relations=rel.reset_index(drop=True),
-                         mal_recs=mal_recs.reset_index(drop=True), item_factors=item_vec)
+    return SyntheticData(
+        raw=raw.reset_index(drop=True),
+        anime=anime,
+        relations=rel.reset_index(drop=True),
+        mal_recs=mal_recs.reset_index(drop=True),
+        item_factors=item_vec,
+    )
 
 
 def write_synthetic(root: Path | str, **kwargs) -> SyntheticData:

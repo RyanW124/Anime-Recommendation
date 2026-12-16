@@ -1,4 +1,5 @@
 """Tests for animerec.candidates: FranchiseNext, ContentSimilarity, candidate union and recall."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -70,15 +71,18 @@ def franchise_setup():
     # franchise 10: 0 -> 1 -> 2 (sequel chain), 3 = side story after 0 (order 3)
     # franchise 20: 4 -> {6 (music, not recommendable, order 1), 5 (order 2)}
     # franchise 30: 7 singleton
-    items = pd.DataFrame({"item_idx": np.arange(8), "anime_id": 100 + np.arange(8),
-                          "recommendable": [True] * 6 + [False, True]})
+    items = pd.DataFrame(
+        {"item_idx": np.arange(8), "anime_id": 100 + np.arange(8), "recommendable": [True] * 6 + [False, True]}
+    )
     a = lambda i: 100 + i  # noqa: E731
-    franchises = pd.DataFrame({
-        "anime_id": [a(i) for i in range(8)],
-        "franchise_id": [10, 10, 10, 10, 20, 20, 20, 30],
-        "order": [0, 1, 2, 3, 0, 2, 1, 0],
-        "prequel_ids": [[], [a(0)], [a(1)], [a(0)], [], [a(4)], [a(4)], []],
-    })
+    franchises = pd.DataFrame(
+        {
+            "anime_id": [a(i) for i in range(8)],
+            "franchise_id": [10, 10, 10, 10, 20, 20, 20, 30],
+            "order": [0, 1, 2, 3, 0, 2, 1, 0],
+            "prequel_ids": [[], [a(0)], [a(1)], [a(0)], [], [a(4)], [a(4)], []],
+        }
+    )
     return FranchiseNext(franchises, items, global_mean=7.0)
 
 
@@ -90,18 +94,18 @@ def finite(row: np.ndarray) -> dict[int, float]:
 def test_franchise_next_rules(franchise_setup):
     fn = franchise_setup
     hs = [
-        H([0], [C], [9]),            # completed A -> B (earliest eligible; side story 3 is later)
-        H([0], [W], [0]),            # watching A: no prequel of B/3 completed -> nothing
-        H([1], [C], [8]),            # completed B but skipped A -> A (no prequels); C gated on B: also ok but later
-        H([4], [C], [8]),            # 6 is not recommendable -> 5
-        H([0, 1], [C, P], [9, 0]),   # PTW B is not "watched" -> B still the next entry
-        H([], [], []),               # empty
-        H([0], [D], [3]),            # dropped only: franchise not started
+        H([0], [C], [9]),  # completed A -> B (earliest eligible; side story 3 is later)
+        H([0], [W], [0]),  # watching A: no prequel of B/3 completed -> nothing
+        H([1], [C], [8]),  # completed B but skipped A -> A (no prequels); C gated on B: also ok but later
+        H([4], [C], [8]),  # 6 is not recommendable -> 5
+        H([0, 1], [C, P], [9, 0]),  # PTW B is not "watched" -> B still the next entry
+        H([], [], []),  # empty
+        H([0], [D], [3]),  # dropped only: franchise not started
     ]
     s = fn.score(hs)
     assert s.shape == (7, 8) and s.dtype == np.float32
     assert list(finite(s[0])) == [1]
-    assert finite(s[0])[1] == pytest.approx(3.0)            # grade 3 (9 vs shrunk mean 7.33), single entry recency 0
+    assert finite(s[0])[1] == pytest.approx(3.0)  # grade 3 (9 vs shrunk mean 7.33), single entry recency 0
     assert finite(s[1]) == {}
     assert list(finite(s[2])) == [0]
     assert list(finite(s[3])) == [5]
@@ -113,7 +117,7 @@ def test_franchise_next_recency_bonus(franchise_setup):
     s = franchise_setup.score([H([0, 4], [C, C], [8, 8])])[0]
     got = finite(s)
     assert set(got) == {1, 5}
-    assert got[5] - got[1] == pytest.approx(RECENCY_BONUS)   # franchise 20 touched most recently
+    assert got[5] - got[1] == pytest.approx(RECENCY_BONUS)  # franchise 20 touched most recently
 
 
 def test_franchise_next_save_load(franchise_setup, tmp_path):
@@ -170,8 +174,8 @@ def test_generate_candidates_union_ranks_and_masks():
     rng = np.random.default_rng(0)
     a = rng.normal(size=(n_users, n_items)).astype(np.float32)
     b = rng.normal(size=(n_users, n_items)).astype(np.float32)
-    b[:, 0] = -np.inf                     # b cannot score item 0
-    b[:, 1] = np.nan                      # nor item 1
+    b[:, 0] = -np.inf  # b cannot score item 0
+    b[:, 1] = np.nan  # nor item 1
     sources = {"a": FixedScores("a", a), "b": FixedScores("b", b)}
     hs = [H([u, u + 1], [C, C], [8, 7], user_key=u) for u in range(n_users)]
     mask = np.zeros(n_items, dtype=bool)
@@ -185,7 +189,7 @@ def test_generate_candidates_union_ranks_and_masks():
     for u in range(n_users):
         cu = cands[cands.row == u]
         assert cu.user_key.eq(u).all()
-        assert not cu.item_idx.isin([u, u + 1, 11]).any()     # history and mask excluded
+        assert not cu.item_idx.isin([u, u + 1, 11]).any()  # history and mask excluded
         for name, m in (("a", a), ("b", b)):
             allowed = np.ones(n_items, dtype=bool)
             allowed[[u, u + 1, 11]] = False
@@ -211,18 +215,32 @@ def test_generate_candidates_empty_sources_frame():
 
 
 def test_candidate_recall():
-    cands = pd.DataFrame({
-        "row": [0, 0, 1], "user_key": [10, 10, 11], "item_idx": [1, 2, 5], "n_sources": [1, 2, 1],
-        "a_score": [0.5, 0.4, np.nan], "a_rank": [1, 2, 3],
-        "b_score": [np.nan, 0.9, 0.3], "b_rank": [3, 1, 1],
-    })
-    targets = pd.DataFrame({"user_key": [10, 10, 11, 11, 99], "item_idx": [1, 3, 5, 6, 1],
-                            "status": [2] * 5, "score": [9] * 5, "grade": [3] * 5})
+    cands = pd.DataFrame(
+        {
+            "row": [0, 0, 1],
+            "user_key": [10, 10, 11],
+            "item_idx": [1, 2, 5],
+            "n_sources": [1, 2, 1],
+            "a_score": [0.5, 0.4, np.nan],
+            "a_rank": [1, 2, 3],
+            "b_score": [np.nan, 0.9, 0.3],
+            "b_rank": [3, 1, 1],
+        }
+    )
+    targets = pd.DataFrame(
+        {
+            "user_key": [10, 10, 11, 11, 99],
+            "item_idx": [1, 3, 5, 6, 1],
+            "status": [2] * 5,
+            "score": [9] * 5,
+            "grade": [3] * 5,
+        }
+    )
     hs = [H([0], [C], [8], user_key=10), H([0], [C], [8], user_key=11)]
     r = candidate_recall(cands, targets, hs)
     assert r["n_users"] == 2
-    assert r["union"] == pytest.approx(0.5)            # user 10: 1/2, user 11: 1/2
-    assert r["sources"]["a"] == pytest.approx(0.25)    # 1/2, 0
-    assert r["sources"]["b"] == pytest.approx(0.25)    # 0, 1/2
+    assert r["union"] == pytest.approx(0.5)  # user 10: 1/2, user 11: 1/2
+    assert r["sources"]["a"] == pytest.approx(0.25)  # 1/2, 0
+    assert r["sources"]["b"] == pytest.approx(0.25)  # 0, 1/2
     assert r["marginal"]["a"] == pytest.approx(0.25)
     assert r["marginal"]["b"] == pytest.approx(0.25)

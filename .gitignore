@@ -1,5 +1,3 @@
-*.txt
-
 # Local secrets (copy .env.example to .env and fill it in)
 .env
 .env.*
@@ -10,8 +8,17 @@ __pycache__/
 *.py[cod]
 .venv/
 *.egg-info/
+
+# Tool caches
 .pytest_cache/
+.ruff_cache/
+
+# Editors and IDEs
+.idea/
 
 # Data and model artifacts (large, and MAL-derived data stays local)
 /data/
 /artifacts/
+
+# Stray text output (logs, dumps)
+*.txt

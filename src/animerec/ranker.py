@@ -12,14 +12,16 @@ Leakage rules (see docs/DESIGN.md):
 * Candidate rows are sorted by user (``row``) and ``groups`` are the run lengths
   of that sorted order, so LightGBM query groups always align with the rows.
 """
+
 from __future__ import annotations
 
 import inspect
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import lightgbm as lgb
 import numpy as np
@@ -50,14 +52,31 @@ LABEL_GAIN = [0, 1, 3, 7]
 EVAL_AT = [20]
 _LGB_HAS_EVAL_X = "eval_X" in inspect.signature(lgb.LGBMRanker.fit).parameters
 
-ITEM_STAT_COLS = ("n_list", "n_scored", "mean_score", "completion_rate", "drop_rate", "ptw_rate",
-                  "log_pop", "recent_pop")
+ITEM_STAT_COLS = (
+    "n_list",
+    "n_scored",
+    "mean_score",
+    "completion_rate",
+    "drop_rate",
+    "ptw_rate",
+    "log_pop",
+    "recent_pop",
+)
 CATEGORICAL_FEATURES = ("item_media_type", "item_source", "item_rating")
 _CAT_FIELDS = ("media_type", "source", "rating")
 _ORDINAL_CAT_FIELDS = ("year_bucket", "episodes_bucket")
 NON_FEATURE_COLS = frozenset({"row", "user_key", "item_idx", "label", "grade"})
-FRANCHISE_FEATURES = ("fr_started", "fr_n_seen", "fr_max_score", "fr_max_grade", "fr_order", "fr_size",
-                      "item_n_prequels", "prequels_completed_frac", "all_prequels_completed")
+FRANCHISE_FEATURES = (
+    "fr_started",
+    "fr_n_seen",
+    "fr_max_score",
+    "fr_max_grade",
+    "fr_order",
+    "fr_size",
+    "item_n_prequels",
+    "prequels_completed_frac",
+    "all_prequels_completed",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -97,22 +116,22 @@ class FeatureContext:
     """Item-side arrays used by :func:`build_features`, all aligned to item_idx."""
 
     n_items: int
-    item_stats: dict[str, np.ndarray]          # ITEM_STAT_COLS -> float32 [n_items]
-    age_days: np.ndarray                       # float32 [n_items], NaN if start unknown
-    cat: dict[str, np.ndarray]                 # feature name -> int32 [n_items]
-    ordinal: dict[str, np.ndarray]             # feature name -> float32 [n_items]
-    genre: sp.csr_matrix                       # row-normalized multi-hot
-    studio: sp.csr_matrix                      # row-normalized multi-hot
-    content: sp.csr_matrix | np.ndarray        # row-normalized content vectors
+    item_stats: dict[str, np.ndarray]  # ITEM_STAT_COLS -> float32 [n_items]
+    age_days: np.ndarray  # float32 [n_items], NaN if start unknown
+    cat: dict[str, np.ndarray]  # feature name -> int32 [n_items]
+    ordinal: dict[str, np.ndarray]  # feature name -> float32 [n_items]
+    genre: sp.csr_matrix  # row-normalized multi-hot
+    studio: sp.csr_matrix  # row-normalized multi-hot
+    content: sp.csr_matrix | np.ndarray  # row-normalized content vectors
     franchise: FranchiseIndex | None
 
     @classmethod
-    def build(cls, items: pd.DataFrame, item_stats: pd.DataFrame, features, franchises,
-              ref_ts: Any) -> "FeatureContext":
+    def build(cls, items: pd.DataFrame, item_stats: pd.DataFrame, features, franchises, ref_ts: Any) -> FeatureContext:
         n_items = int(np.asarray(features.genre_idx).shape[0])
         stats = item_stats.set_index("item_idx").reindex(np.arange(n_items))
-        stat_arrays = {c: stats[c].to_numpy(dtype=np.float32, na_value=np.nan)
-                       for c in ITEM_STAT_COLS if c in stats.columns}
+        stat_arrays = {
+            c: stats[c].to_numpy(dtype=np.float32, na_value=np.nan) for c in ITEM_STAT_COLS if c in stats.columns
+        }
 
         age = np.full(n_items, np.nan, dtype=np.float32)
         if "start_ts" in items.columns:
@@ -125,7 +144,9 @@ class FeatureContext:
         ordinal = {f"item_{f}": np.asarray(cat_src[f], dtype=np.float32) for f in _ORDINAL_CAT_FIELDS if f in cat_src}
         names = list(getattr(features, "numeric_names", []) or [])
         if "log_episodes" in names:
-            ordinal["item_log_episodes"] = np.asarray(features.numeric, dtype=np.float32)[:, names.index("log_episodes")]
+            ordinal["item_log_episodes"] = np.asarray(features.numeric, dtype=np.float32)[
+                :, names.index("log_episodes")
+            ]
 
         if isinstance(franchises, FranchiseIndex):
             fidx: FranchiseIndex | None = franchises
@@ -137,10 +158,17 @@ class FeatureContext:
             # franchise structure as of ref_ts: entries that started later (or were not yet
             # announced) must not count towards fr_size / fr_order / prequel features
             fidx = fidx.restricted(started_by(items, fidx.n_items, ref_ts))
-        return cls(n_items=n_items, item_stats=stat_arrays, age_days=age, cat=cat, ordinal=ordinal,
-                   genre=_row_normalize(multi_hot(features.genre_idx)),
-                   studio=_row_normalize(multi_hot(features.studio_idx)),
-                   content=content_vectors(features), franchise=fidx)
+        return cls(
+            n_items=n_items,
+            item_stats=stat_arrays,
+            age_days=age,
+            cat=cat,
+            ordinal=ordinal,
+            genre=_row_normalize(multi_hot(features.genre_idx)),
+            studio=_row_normalize(multi_hot(features.studio_idx)),
+            content=content_vectors(features),
+            franchise=fidx,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +185,7 @@ def _user_stats(h: HistoryArrays, log_pop: np.ndarray | None) -> dict[str, np.nd
     sum1 = np.bincount(h.row[scored], weights=s[scored], minlength=n)
     sum2 = np.bincount(h.row[scored], weights=s[scored] ** 2, minlength=n)
     with np.errstate(invalid="ignore", divide="ignore"):
-        var = (sum2 - sum1 ** 2 / n_sc) / (n_sc - 1)
+        var = (sum2 - sum1**2 / n_sc) / (n_sc - 1)
     std = np.where(n_sc >= 2, np.sqrt(np.maximum(var, 0.0)), np.nan)
 
     def rate(status: Status) -> np.ndarray:
@@ -183,8 +211,9 @@ def _user_stats(h: HistoryArrays, log_pop: np.ndarray | None) -> dict[str, np.nd
     return {k: v.astype(np.float32) for k, v in out.items()}
 
 
-def _franchise_features(h: HistoryArrays, fidx: FranchiseIndex, rows: np.ndarray,
-                        items: np.ndarray) -> dict[str, np.ndarray]:
+def _franchise_features(
+    h: HistoryArrays, fidx: FranchiseIndex, rows: np.ndarray, items: np.ndarray
+) -> dict[str, np.ndarray]:
     """Franchise flags for candidate pairs (user ``rows[k]``, item ``items[k]``) from history only."""
     n = len(rows)
     nf = max(fidx.n_franchises, 1)
@@ -230,10 +259,19 @@ def _franchise_features(h: HistoryArrays, fidx: FranchiseIndex, rows: np.ndarray
     return out
 
 
-def build_features(cands: pd.DataFrame, histories: list[UserHistory], items: pd.DataFrame,
-                   item_stats: pd.DataFrame, features, franchises: pd.DataFrame | FranchiseIndex | None,
-                   global_mean: float, ref_ts: pd.Timestamp, *, context: FeatureContext | None = None,
-                   batch_size: int = 1024) -> pd.DataFrame:
+def build_features(
+    cands: pd.DataFrame,
+    histories: list[UserHistory],
+    items: pd.DataFrame,
+    item_stats: pd.DataFrame,
+    features,
+    franchises: pd.DataFrame | FranchiseIndex | None,
+    global_mean: float,
+    ref_ts: pd.Timestamp,
+    *,
+    context: FeatureContext | None = None,
+    batch_size: int = 1024,
+) -> pd.DataFrame:
     """Ranker features, one row per candidate, aligned with ``cands`` (same index and order).
 
     Columns: per-source score / rank / gap-to-user's-best, ``n_sources``; item stats
@@ -292,8 +330,11 @@ def build_features(cands: pd.DataFrame, histories: list[UserHistory], items: pd.
         sel = order[lo:hi]
         w = weights[u0:u1]
         r_loc, i_loc = rows[sel] - u0, it[sel]
-        for name, vec in (("genre_affinity", ctx.genre), ("studio_affinity", ctx.studio),
-                          ("content_cosine", ctx.content)):
+        for name, vec in (
+            ("genre_affinity", ctx.genre),
+            ("studio_affinity", ctx.studio),
+            ("content_cosine", ctx.content),
+        ):
             aff[name][sel] = _profile_cosine(w, vec)[r_loc, i_loc]
     out.update(aff)
 
@@ -321,8 +362,9 @@ def group_ids(groups: np.ndarray) -> np.ndarray:
     return np.repeat(np.arange(len(groups), dtype=np.int64), groups)
 
 
-def ndcg_by_group(scores: np.ndarray, labels: np.ndarray, groups: np.ndarray, k: int = 20,
-                  only_positive: bool = True) -> np.ndarray:
+def ndcg_by_group(
+    scores: np.ndarray, labels: np.ndarray, groups: np.ndarray, k: int = 20, only_positive: bool = True
+) -> np.ndarray:
     """NDCG@k per query group with gains ``2**label - 1`` (ideal from the group's own labels).
 
     Ties in ``scores`` are broken by row order. Groups without a positive label
@@ -335,7 +377,7 @@ def ndcg_by_group(scores: np.ndarray, labels: np.ndarray, groups: np.ndarray, k:
     if len(gid) != len(scores):
         raise ValueError("sum(groups) must equal the number of rows")
     starts = np.concatenate([[0], np.cumsum(groups)[:-1]]).astype(np.int64)
-    gains = 2.0 ** labels - 1.0
+    gains = 2.0**labels - 1.0
     scores = np.where(np.isnan(scores), -np.inf, scores)
 
     def dcg(order: np.ndarray) -> np.ndarray:
@@ -413,8 +455,15 @@ class Ranker:
             verbose=-1,
         )
 
-    def fit(self, X: pd.DataFrame, y: np.ndarray, groups: np.ndarray, X_val: pd.DataFrame | None = None,
-            y_val: np.ndarray | None = None, groups_val: np.ndarray | None = None) -> "Ranker":
+    def fit(
+        self,
+        X: pd.DataFrame,
+        y: np.ndarray,
+        groups: np.ndarray,
+        X_val: pd.DataFrame | None = None,
+        y_val: np.ndarray | None = None,
+        groups_val: np.ndarray | None = None,
+    ) -> Ranker:
         """Fit on rows grouped by query (``groups`` = consecutive group sizes, summing to ``len(X)``).
 
         Groups without any positive label carry no lambdarank gradient and are dropped.
@@ -435,8 +484,11 @@ class Ranker:
 
         params = self._params()
         model = lgb.LGBMRanker(**params)
-        fit_kw: dict[str, Any] = {"group": groups, "feature_name": list(self.feature_names),
-                                  "categorical_feature": self.categorical or "auto"}
+        fit_kw: dict[str, Any] = {
+            "group": groups,
+            "feature_name": list(self.feature_names),
+            "categorical_feature": self.categorical or "auto",
+        }
         has_val = X_val is not None and y_val is not None and groups_val is not None
         if has_val:
             y_val = np.asarray(y_val, dtype=np.int32)
@@ -451,15 +503,23 @@ class Ranker:
                 fit_kw.update(eval_X=(Xv,), eval_y=(y_val,))
             else:  # lightgbm < 4.7
                 fit_kw.update(eval_set=[(Xv, y_val)])
-            fit_kw.update(eval_group=[groups_val], eval_at=list(EVAL_AT), eval_metric="ndcg",
-                          callbacks=[lgb.early_stopping(int(self.cfg.get("early_stopping_rounds", 50)),
-                                                        verbose=False)])
+            fit_kw.update(
+                eval_group=[groups_val],
+                eval_at=list(EVAL_AT),
+                eval_metric="ndcg",
+                callbacks=[lgb.early_stopping(int(self.cfg.get("early_stopping_rounds", 50)), verbose=False)],
+            )
         model.fit(Xm, y, **fit_kw)
         self.booster = model.booster_
         best = getattr(model, "best_iteration_", None)
         self.best_iteration = int(best) if best else None
-        logger.info("ranker: %d rows, %d groups, %d features, best_iteration=%s", len(Xm), len(groups),
-                    len(self.feature_names), self.best_iteration)
+        logger.info(
+            "ranker: %d rows, %d groups, %d features, best_iteration=%s",
+            len(Xm),
+            len(groups),
+            len(self.feature_names),
+            self.best_iteration,
+        )
         return self
 
     @staticmethod
@@ -479,8 +539,10 @@ class Ranker:
             raise KeyError(f"missing ranker features: {missing}")
         if len(X) == 0:
             return np.zeros(0, dtype=np.float32)
-        return np.asarray(self.booster.predict(feature_matrix(X, self.feature_names),
-                                               num_iteration=self.best_iteration), dtype=np.float32)
+        return np.asarray(
+            self.booster.predict(feature_matrix(X, self.feature_names), num_iteration=self.best_iteration),
+            dtype=np.float32,
+        )
 
     def feature_importance(self, kind: str = "gain") -> pd.Series:
         if self.booster is None:
@@ -495,23 +557,31 @@ class Ranker:
         d = Path(path)
         d.mkdir(parents=True, exist_ok=True)
         self.booster.save_model(str(d / "model.txt"), num_iteration=self.best_iteration)
-        meta = {"feature_version": FEATURE_VERSION, "feature_names": self.feature_names,
-                "categorical": self.categorical, "cfg": self.cfg, "report": self.report}
+        meta = {
+            "feature_version": FEATURE_VERSION,
+            "feature_names": self.feature_names,
+            "categorical": self.categorical,
+            "cfg": self.cfg,
+            "report": self.report,
+        }
         (d / "features.json").write_text(json.dumps(meta, indent=2, default=float), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: str) -> "Ranker":
+    def load(cls, path: str) -> Ranker:
         d = Path(path)
         meta = json.loads((d / "features.json").read_text(encoding="utf-8"))
         if meta.get("feature_version") != FEATURE_VERSION:
-            logger.warning("ranker features version %s != current %s; retrain the ranker",
-                           meta.get("feature_version"), FEATURE_VERSION)
+            logger.warning(
+                "ranker features version %s != current %s; retrain the ranker",
+                meta.get("feature_version"),
+                FEATURE_VERSION,
+            )
         obj = cls(meta.get("cfg", {}))
         obj.feature_names = list(meta["feature_names"])
         obj.categorical = list(meta.get("categorical", []))
         obj.report = meta.get("report", {})
         obj.booster = lgb.Booster(model_file=str(d / "model.txt"))
-        obj.best_iteration = None   # the saved model is already truncated to the best iteration
+        obj.best_iteration = None  # the saved model is already truncated to the best iteration
         return obj
 
 
@@ -541,10 +611,16 @@ def labels_for(cands: pd.DataFrame, targets: pd.DataFrame) -> np.ndarray:
     return m["grade"].fillna(0).to_numpy(np.int32)
 
 
-def make_training_frame(split, sources: dict[str, Recommender], features, franchises: pd.DataFrame | None,
-                        per_source: int, fold: str = "ranker", batch_size: int = 1024,
-                        histories: list[UserHistory] | None = None
-                        ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+def make_training_frame(
+    split,
+    sources: dict[str, Recommender],
+    features,
+    franchises: pd.DataFrame | None,
+    per_source: int,
+    fold: str = "ranker",
+    batch_size: int = 1024,
+    histories: list[UserHistory] | None = None,
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     """Candidates + features + labels for one fold's users.
 
     Returns ``(X, y, groups)``: ``X`` has ``user_key`` and ``item_idx`` columns
@@ -562,9 +638,17 @@ def make_training_frame(split, sources: dict[str, Recommender], features, franch
     rows = cands["row"].to_numpy(np.int64)
     if len(rows) and np.any(np.diff(rows) < 0):
         raise AssertionError("candidate rows must be sorted by user")
-    X = build_features(cands, histories, split.items, split.item_stats, features, franchises,
-                       global_mean=float(split.meta["global_mean"]), ref_ts=split_ref_ts(split.meta),
-                       batch_size=batch_size)
+    X = build_features(
+        cands,
+        histories,
+        split.items,
+        split.item_stats,
+        features,
+        franchises,
+        global_mean=float(split.meta["global_mean"]),
+        ref_ts=split_ref_ts(split.meta),
+        batch_size=batch_size,
+    )
     X.insert(0, "item_idx", cands["item_idx"].to_numpy())
     X.insert(0, "user_key", cands["user_key"].to_numpy())
     X.index = pd.RangeIndex(len(X))
@@ -588,7 +672,7 @@ def _settings(cfg: Mapping[str, Any]) -> tuple[dict[str, Any], int, int, float]:
     return rcfg, per_source, seed, float(rcfg.get("val_frac", 0.2))
 
 
-_VAL_SALT = 7919   # decorrelates the validation hash from the split's fold hash (same seed)
+_VAL_SALT = 7919  # decorrelates the validation hash from the split's fold hash (same seed)
 
 
 def _val_hash(user_keys: np.ndarray, seed: int) -> np.ndarray:
@@ -616,8 +700,9 @@ def source_baselines(X: pd.DataFrame, y: np.ndarray, groups: np.ndarray, k: int 
     return out
 
 
-def train_ranker(split, sources: dict[str, Recommender], features, franchises: pd.DataFrame | None,
-                 cfg: Mapping[str, Any]) -> Ranker:
+def train_ranker(
+    split, sources: dict[str, Recommender], features, franchises: pd.DataFrame | None, cfg: Mapping[str, Any]
+) -> Ranker:
     """Train on the ranker fold with a seeded 80/20 user split for early stopping.
 
     The validation users are :func:`validation_users` (a hash of ``user_key``), the
@@ -635,13 +720,14 @@ def train_ranker(split, sources: dict[str, Recommender], features, franchises: p
     u = _val_hash(keys, seed)
     held = u < val_frac
     if len(histories) >= 2 and not held.any():
-        held[np.argmin(u)] = True             # tiny folds: still hold one user out
+        held[np.argmin(u)] = True  # tiny folds: still hold one user out
     elif len(histories) >= 2 and held.all():
         held[np.argmax(u)] = False
     order = np.concatenate([np.flatnonzero(~held), np.flatnonzero(held)])
     val_keys = keys[held]
-    X, y, groups = make_training_frame(split, sources, features, franchises, per_source, fold="ranker",
-                                       histories=[histories[i] for i in order])
+    X, y, groups = make_training_frame(
+        split, sources, features, franchises, per_source, fold="ranker", histories=[histories[i] for i in order]
+    )
     del histories
     if len(groups) == 0:
         raise ValueError("ranker fold produced no candidates")
@@ -650,7 +736,7 @@ def train_ranker(split, sources: dict[str, Recommender], features, franchises: p
     if np.any(np.diff(is_val.astype(np.int8)) < 0):
         raise AssertionError("validation groups must follow the training groups")
     ranker = Ranker(rcfg)
-    if is_val.any() and not is_val.all():     # >= 1 group on each side (a single group always trains)
+    if is_val.any() and not is_val.all():  # >= 1 group on each side (a single group always trains)
         n_tr = int(groups[~is_val].sum())
         X_tr, X_v = X.iloc[:n_tr], X.iloc[n_tr:]
         ranker.fit(X_tr, y[:n_tr], groups[~is_val], X_v, y[n_tr:], groups[is_val])
@@ -662,14 +748,20 @@ def train_ranker(split, sources: dict[str, Recommender], features, franchises: p
     nd = ndcg_by_group(ranker.predict(Xv), yv, gv, EVAL_AT[0])
     baselines = source_baselines(Xv, yv, gv, EVAL_AT[0])
     ranker.report = {
-        "val_users": int(is_val.sum()), "train_users": int((~is_val).sum()),
+        "val_users": int(is_val.sum()),
+        "train_users": int((~is_val).sum()),
         f"val_ndcg@{EVAL_AT[0]}": float(np.mean(nd)) if len(nd) else float("nan"),
         f"val_ndcg@{EVAL_AT[0]}_by_source": baselines,
-        "best_iteration": ranker.best_iteration, "per_source": per_source,
+        "best_iteration": ranker.best_iteration,
+        "per_source": per_source,
     }
     best_src = max(baselines.values(), default=float("nan"))
-    logger.info("ranker val NDCG@%d=%.4f, best single source=%.4f", EVAL_AT[0],
-                ranker.report[f"val_ndcg@{EVAL_AT[0]}"], best_src)
+    logger.info(
+        "ranker val NDCG@%d=%.4f, best single source=%.4f",
+        EVAL_AT[0],
+        ranker.report[f"val_ndcg@{EVAL_AT[0]}"],
+        best_src,
+    )
     return ranker
 
 
@@ -684,10 +776,21 @@ class RankedPipeline:
     generation so candidate slots are not wasted on items that are filtered later.
     """
 
-    def __init__(self, sources: dict[str, Recommender], ranker: Ranker, features, items: pd.DataFrame,
-                 item_stats: pd.DataFrame, franchises: pd.DataFrame | FranchiseIndex | None, global_mean: float,
-                 ref_ts: Any, per_source: int, mask: np.ndarray | None = None, name: str = "ranked",
-                 batch_size: int = 1024) -> None:
+    def __init__(
+        self,
+        sources: dict[str, Recommender],
+        ranker: Ranker,
+        features,
+        items: pd.DataFrame,
+        item_stats: pd.DataFrame,
+        franchises: pd.DataFrame | FranchiseIndex | None,
+        global_mean: float,
+        ref_ts: Any,
+        per_source: int,
+        mask: np.ndarray | None = None,
+        name: str = "ranked",
+        batch_size: int = 1024,
+    ) -> None:
         self.sources = dict(sources)
         self.ranker = ranker
         self.name = name
@@ -699,26 +802,55 @@ class RankedPipeline:
         self.context = FeatureContext.build(items, item_stats, features, franchises, self.ref_ts)
 
     @classmethod
-    def from_split(cls, split, sources: dict[str, Recommender], ranker: Ranker, features,
-                   franchises: pd.DataFrame | None, per_source: int, name: str = "ranked") -> "RankedPipeline":
+    def from_split(
+        cls,
+        split,
+        sources: dict[str, Recommender],
+        ranker: Ranker,
+        features,
+        franchises: pd.DataFrame | None,
+        per_source: int,
+        name: str = "ranked",
+    ) -> RankedPipeline:
         """Pipeline as of the split's cutoff, masking unaired / non-recommendable items."""
-        return cls(sources, ranker, features, split.items, split.item_stats, franchises,
-                   global_mean=float(split.meta["global_mean"]), ref_ts=split_ref_ts(split.meta),
-                   per_source=per_source, mask=disallowed_mask(split.items, int(split.n_items)), name=name)
+        return cls(
+            sources,
+            ranker,
+            features,
+            split.items,
+            split.item_stats,
+            franchises,
+            global_mean=float(split.meta["global_mean"]),
+            ref_ts=split_ref_ts(split.meta),
+            per_source=per_source,
+            mask=disallowed_mask(split.items, int(split.n_items)),
+            name=name,
+        )
 
     @property
     def n_items(self) -> int:
         return self.context.n_items
 
-    def fit(self, data: TrainData) -> "RankedPipeline":
+    def fit(self, data: TrainData) -> RankedPipeline:
         return self
 
     def rank(self, histories: list[UserHistory]) -> pd.DataFrame:
         """Candidate frame with an added ``score`` column, best first within each user."""
-        cands = generate_candidates(histories, self.sources, self.per_source, mask=self.mask,
-                                    batch_size=self.batch_size)
-        X = build_features(cands, histories, None, None, None, None, self.global_mean, self.ref_ts,
-                           context=self.context, batch_size=self.batch_size)
+        cands = generate_candidates(
+            histories, self.sources, self.per_source, mask=self.mask, batch_size=self.batch_size
+        )
+        X = build_features(
+            cands,
+            histories,
+            None,
+            None,
+            None,
+            None,
+            self.global_mean,
+            self.ref_ts,
+            context=self.context,
+            batch_size=self.batch_size,
+        )
         cands = cands.assign(score=self.ranker.predict(X))
         return cands.sort_values(["row", "score"], ascending=[True, False], kind="stable").reset_index(drop=True)
 
@@ -731,14 +863,27 @@ class RankedPipeline:
     def save(self, path: str) -> None:
         """Save the ranker plus pipeline settings; sources are saved by their own owners."""
         self.ranker.save(path)
-        meta = {"name": self.name, "per_source": self.per_source, "global_mean": self.global_mean,
-                "ref_ts": self.ref_ts.isoformat(), "sources": list(self.sources)}
+        meta = {
+            "name": self.name,
+            "per_source": self.per_source,
+            "global_mean": self.global_mean,
+            "ref_ts": self.ref_ts.isoformat(),
+            "sources": list(self.sources),
+        }
         (Path(path) / "pipeline.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: str, *, sources: dict[str, Recommender] | None = None, features=None,
-             items: pd.DataFrame | None = None, item_stats: pd.DataFrame | None = None,
-             franchises: pd.DataFrame | None = None, mask: np.ndarray | None = None) -> "RankedPipeline":
+    def load(
+        cls,
+        path: str,
+        *,
+        sources: dict[str, Recommender] | None = None,
+        features=None,
+        items: pd.DataFrame | None = None,
+        item_stats: pd.DataFrame | None = None,
+        franchises: pd.DataFrame | None = None,
+        mask: np.ndarray | None = None,
+    ) -> RankedPipeline:
         """Rebuild from :meth:`save` output; the trained sources and item tables must be supplied."""
         if sources is None or features is None or items is None or item_stats is None:
             raise ValueError("RankedPipeline.load needs sources, features, items and item_stats")
@@ -746,6 +891,16 @@ class RankedPipeline:
         missing = [s for s in meta["sources"] if s not in sources]
         if missing:
             raise KeyError(f"RankedPipeline.load: missing sources {missing}")
-        return cls({s: sources[s] for s in meta["sources"]}, Ranker.load(path), features, items, item_stats,
-                   franchises, meta["global_mean"], meta["ref_ts"], meta["per_source"], mask=mask,
-                   name=meta["name"])
+        return cls(
+            {s: sources[s] for s in meta["sources"]},
+            Ranker.load(path),
+            features,
+            items,
+            item_stats,
+            franchises,
+            meta["global_mean"],
+            meta["ref_ts"],
+            meta["per_source"],
+            mask=mask,
+            name=meta["name"],
+        )

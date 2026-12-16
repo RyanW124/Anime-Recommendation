@@ -4,6 +4,7 @@ Every module reads and writes these column names and enums. Raw dumps are
 mapped onto them once, in ``animerec.data.ingest``; nothing downstream knows
 what the raw dump looked like.
 """
+
 from __future__ import annotations
 
 from enum import IntEnum
@@ -31,10 +32,9 @@ API_STATUS = {
 }
 
 # Dense index used for status embeddings (0 is padding)
-STATUS_TO_EMB = {Status.WATCHING: 1, Status.COMPLETED: 2, Status.ON_HOLD: 3,
-                 Status.DROPPED: 4, Status.PLAN_TO_WATCH: 5}
-N_STATUS_EMB = 6          # padding + 5 statuses
-N_SCORE_EMB = 12          # padding(0 is reserved -> use score+1), unscored=1, scores 1..10 -> 2..11
+STATUS_TO_EMB = {Status.WATCHING: 1, Status.COMPLETED: 2, Status.ON_HOLD: 3, Status.DROPPED: 4, Status.PLAN_TO_WATCH: 5}
+N_STATUS_EMB = 6  # padding + 5 statuses
+N_SCORE_EMB = 12  # padding(0 is reserved -> use score+1), unscored=1, scores 1..10 -> 2..11
 
 
 def status_emb_index(status: np.ndarray) -> np.ndarray:
@@ -56,11 +56,11 @@ def score_emb_index(score: np.ndarray) -> np.ndarray:
 
 # interactions.parquet — one row per (user, anime) list entry, after ingest
 INTERACTION_COLS = {
-    "user_key": "int32",       # dense surrogate key 0..U-1 (never the username)
-    "anime_id": "int32",       # MAL anime id
-    "status": "int8",          # Status enum value
-    "score": "int8",           # 0 = unscored, else 1..10
-    "num_watched": "int16",    # episodes watched, -1 if unknown
+    "user_key": "int32",  # dense surrogate key 0..U-1 (never the username)
+    "anime_id": "int32",  # MAL anime id
+    "status": "int8",  # Status enum value
+    "score": "int8",  # 0 = unscored, else 1..10
+    "num_watched": "int16",  # episodes watched, -1 if unknown
     "updated_at": "datetime64[us, UTC]",  # last edit time of the entry; null if the dump has none
 }
 
@@ -71,18 +71,18 @@ USER_COLS = {"user_key": "int32", "username": "string", "n_entries": "int32"}
 ANIME_COLS = {
     "anime_id": "int32",
     "title": "string",
-    "media_type": "string",     # tv, movie, ova, ona, special, music, pv, cm, tv_special, unknown
+    "media_type": "string",  # tv, movie, ova, ona, special, music, pv, cm, tv_special, unknown
     "airing_status": "string",  # finished_airing, currently_airing, not_yet_aired
-    "num_episodes": "int32",    # 0 if unknown
-    "start_date": "string",     # ISO date or partial ('2024', '2024-04'); null if unknown
-    "start_year": "int32",      # -1 if unknown
-    "start_season": "string",   # winter/spring/summer/fall or null
+    "num_episodes": "int32",  # 0 if unknown
+    "start_date": "string",  # ISO date or partial ('2024', '2024-04'); null if unknown
+    "start_year": "int32",  # -1 if unknown
+    "start_season": "string",  # winter/spring/summer/fall or null
     "source": "string",
-    "rating": "string",         # g, pg, pg_13, r, r+, rx
-    "nsfw": "string",           # white, gray, black
-    "genres": "list<string>",   # includes themes and demographics, as MAL returns them
+    "rating": "string",  # g, pg, pg_13, r, r+, rx
+    "nsfw": "string",  # white, gray, black
+    "genres": "list<string>",  # includes themes and demographics, as MAL returns them
     "studios": "list<string>",
-    "mean": "float32",          # live MAL mean (serving only; NEVER a training feature)
+    "mean": "float32",  # live MAL mean (serving only; NEVER a training feature)
     "num_list_users": "int32",  # live (serving only)
     "num_scoring_users": "int32",
     "popularity": "int32",
@@ -94,10 +94,18 @@ ANIME_COLS = {
 RELATION_COLS = {"anime_id": "int32", "related_id": "int32", "relation_type": "string"}
 
 # Only these relation types define a franchise (others like 'character' snowball).
-FRANCHISE_RELATIONS = frozenset({
-    "sequel", "prequel", "parent_story", "side_story", "full_story", "summary",
-    "alternative_version", "alternative_setting",
-})
+FRANCHISE_RELATIONS = frozenset(
+    {
+        "sequel",
+        "prequel",
+        "parent_story",
+        "side_story",
+        "full_story",
+        "summary",
+        "alternative_version",
+        "alternative_setting",
+    }
+)
 # Relation types that define watch order (A -sequel-> B means watch A first).
 ORDER_RELATIONS = frozenset({"sequel", "prequel"})
 
@@ -112,12 +120,13 @@ NSFW_RATINGS = frozenset({"rx"})
 # ---------------------------------------------------------------------------
 # Labels: shrunk, user-relative grades (shared by training, ranker and eval)
 # ---------------------------------------------------------------------------
-SHRINK_K = 5.0          # pseudo-count pulling a user's mean towards the global mean
+SHRINK_K = 5.0  # pseudo-count pulling a user's mean towards the global mean
 POSITIVE_STATUSES = frozenset({int(Status.WATCHING), int(Status.COMPLETED)})
 
 
-def shrunk_user_mean(sum_scores: np.ndarray, n_scored: np.ndarray, global_mean: float,
-                     k: float = SHRINK_K) -> np.ndarray:
+def shrunk_user_mean(
+    sum_scores: np.ndarray, n_scored: np.ndarray, global_mean: float, k: float = SHRINK_K
+) -> np.ndarray:
     """(n*mu_user + k*mu_global) / (n + k), computed from scored entries only."""
     return (sum_scores + k * global_mean) / (n_scored + k)
 

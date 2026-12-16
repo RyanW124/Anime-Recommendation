@@ -14,13 +14,14 @@ atomically (temp file then replace), flushing partial output every
 Live stats (``mean``, ``num_list_users``, ``popularity``, MAL recommendations)
 are serving/display data only and must never become training features.
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import os
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -37,10 +38,31 @@ logger = logging.getLogger(__name__)
 
 # Everything the list endpoints (/anime/ranking, /anime/season, search) can return.
 LIST_FIELDS: tuple[str, ...] = (
-    "id", "title", "main_picture", "alternative_titles", "start_date", "end_date",
-    "synopsis", "mean", "rank", "popularity", "num_list_users", "num_scoring_users",
-    "nsfw", "genres", "created_at", "updated_at", "media_type", "status", "num_episodes",
-    "start_season", "broadcast", "source", "average_episode_duration", "rating", "studios",
+    "id",
+    "title",
+    "main_picture",
+    "alternative_titles",
+    "start_date",
+    "end_date",
+    "synopsis",
+    "mean",
+    "rank",
+    "popularity",
+    "num_list_users",
+    "num_scoring_users",
+    "nsfw",
+    "genres",
+    "created_at",
+    "updated_at",
+    "media_type",
+    "status",
+    "num_episodes",
+    "start_season",
+    "broadcast",
+    "source",
+    "average_episode_duration",
+    "rating",
+    "studios",
 )
 # Detail-only fields of /anime/{id} on top of the list fields.
 DETAIL_FIELDS: tuple[str, ...] = LIST_FIELDS + ("related_anime", "recommendations", "statistics")
@@ -49,8 +71,12 @@ SWEEP_STATE_FILE = "_sweep_state.json"
 SEASONS = ("winter", "spring", "summer", "fall")
 
 _ARROW_TYPES = {
-    "int32": pa.int32(), "int8": pa.int8(), "int16": pa.int16(), "float32": pa.float32(),
-    "string": pa.string(), "list<string>": pa.list_(pa.string()),
+    "int32": pa.int32(),
+    "int8": pa.int8(),
+    "int16": pa.int16(),
+    "float32": pa.float32(),
+    "string": pa.string(),
+    "list<string>": pa.list_(pa.string()),
 }
 
 
@@ -136,15 +162,16 @@ def anime_frame(rows: list[dict]) -> pd.DataFrame:
 
 def relations_frame(rows: list[tuple[int, int, str]]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=list(RELATION_COLS)).drop_duplicates()
-    return _typed(df.sort_values(["anime_id", "related_id", "relation_type"], kind="stable"),
-                  RELATION_COLS)
+    return _typed(df.sort_values(["anime_id", "related_id", "relation_type"], kind="stable"), RELATION_COLS)
 
 
 def mal_recs_frame(rows: list[tuple[int, int, int]]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=list(MAL_REC_COLS))
     df = df.drop_duplicates(["anime_id", "rec_id"], keep="first")
-    return _typed(df.sort_values(["anime_id", "num_recommendations", "rec_id"],
-                                 ascending=[True, False, True], kind="stable"), MAL_REC_COLS)
+    return _typed(
+        df.sort_values(["anime_id", "num_recommendations", "rec_id"], ascending=[True, False, True], kind="stable"),
+        MAL_REC_COLS,
+    )
 
 
 def write_parquet_atomic(df: pd.DataFrame, path: Path, cols: dict[str, str]) -> None:
@@ -157,8 +184,12 @@ def write_parquet_atomic(df: pd.DataFrame, path: Path, cols: dict[str, str]) -> 
     os.replace(tmp, path)
 
 
-def write_catalogue(out_dir: Path, anime_rows: list[dict], relations: list[tuple[int, int, str]] | None,
-                    mal_recs: list[tuple[int, int, int]] | None) -> dict[str, int | None]:
+def write_catalogue(
+    out_dir: Path,
+    anime_rows: list[dict],
+    relations: list[tuple[int, int, str]] | None,
+    mal_recs: list[tuple[int, int, int]] | None,
+) -> dict[str, int | None]:
     """Write the catalogue tables atomically; returns their row counts.
 
     ``relations`` / ``mal_recs`` of ``None`` mean "not fetched" (a sweep without
@@ -172,8 +203,9 @@ def write_catalogue(out_dir: Path, anime_rows: list[dict], relations: list[tuple
     write_parquet_atomic(anime, out_dir / "anime.parquet", ANIME_COLS)
     counts: dict[str, int | None] = {"n_anime": len(anime)}
     for key, name, rows, to_frame, cols in (
-            ("n_relations", "relations.parquet", relations, relations_frame, RELATION_COLS),
-            ("n_mal_recs", "mal_recs.parquet", mal_recs, mal_recs_frame, MAL_REC_COLS)):
+        ("n_relations", "relations.parquet", relations, relations_frame, RELATION_COLS),
+        ("n_mal_recs", "mal_recs.parquet", mal_recs, mal_recs_frame, MAL_REC_COLS),
+    ):
         if rows is None and (out_dir / name).exists():
             counts[key] = None
             continue
@@ -186,9 +218,17 @@ def write_catalogue(out_dir: Path, anime_rows: list[dict], relations: list[tuple
 # --------------------------------------------------------------------------
 # Sweep
 # --------------------------------------------------------------------------
-def sweep_catalogue(client: "MalClient", out_dir: Path, *, anime_ids: Iterable[int] | None = None,
-                    max_items: int | None = None, details: bool = True, progress: bool = True,
-                    flush_every: int = 500, max_age_seconds: float | None = None) -> dict:
+def sweep_catalogue(
+    client: MalClient,
+    out_dir: Path,
+    *,
+    anime_ids: Iterable[int] | None = None,
+    max_items: int | None = None,
+    details: bool = True,
+    progress: bool = True,
+    flush_every: int = 500,
+    max_age_seconds: float | None = None,
+) -> dict:
     """Build the catalogue tables from the MAL API. Returns counts.
 
     1. Ids come from ``anime_ids`` (deduplicated, order kept) or from
@@ -248,6 +288,7 @@ def sweep_catalogue(client: "MalClient", out_dir: Path, *, anime_ids: Iterable[i
         iterator: Iterable[int] = ids
         if progress:
             from tqdm.auto import tqdm
+
             iterator = tqdm(ids, desc="anime details", unit="anime")
         try:
             for k, aid in enumerate(iterator, 1):
@@ -274,15 +315,20 @@ def sweep_catalogue(client: "MalClient", out_dir: Path, *, anime_ids: Iterable[i
         except BaseException:
             if anime_rows:
                 write_catalogue(out_dir, anime_rows, relations, recs)
-                logger.warning("Sweep interrupted; wrote partial catalogue with %d anime "
-                               "(rerun to resume from the cache)", len(anime_rows))
+                logger.warning(
+                    "Sweep interrupted; wrote partial catalogue with %d anime (rerun to resume from the cache)",
+                    len(anime_rows),
+                )
             raise
 
     counts = write_catalogue(out_dir, anime_rows, relations, recs)
     state_path.unlink(missing_ok=True)
     stats1 = getattr(client, "stats", {})
     result = {
-        "n_listed": len(ids), **counts, "n_missing": n_missing, "n_failed": n_failed,
+        "n_listed": len(ids),
+        **counts,
+        "n_missing": n_missing,
+        "n_failed": n_failed,
         "n_requests": int(stats1.get("requests", 0) - stats0.get("requests", 0)),
         "n_cache_hits": int(stats1.get("cache_hits", 0) - stats0.get("cache_hits", 0)),
     }
@@ -296,8 +342,7 @@ def load_catalogue(processed_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.
     out = []
     for name, cols in (("anime", ANIME_COLS), ("relations", RELATION_COLS), ("mal_recs", MAL_REC_COLS)):
         path = processed_dir / f"{name}.parquet"
-        out.append(pd.read_parquet(path) if path.exists()
-                   else arrow_schema(cols).empty_table().to_pandas())
+        out.append(pd.read_parquet(path) if path.exists() else arrow_schema(cols).empty_table().to_pandas())
     return out[0], out[1], out[2]
 
 
@@ -351,7 +396,7 @@ def _load_state(path: Path, max_items: int | None) -> list[int] | None:
 
 def _save_state(path: Path, ids: list[int], max_items: int | None) -> None:
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"max_items": max_items, "ids": ids,
-                               "created_at": datetime.now(timezone.utc).isoformat()}),
-                   encoding="utf-8")
+    tmp.write_text(
+        json.dumps({"max_items": max_items, "ids": ids, "created_at": datetime.now(UTC).isoformat()}), encoding="utf-8"
+    )
     os.replace(tmp, path)

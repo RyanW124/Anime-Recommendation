@@ -16,6 +16,7 @@ The public dict/list-based functions are convenient for small inputs and tests. 
 array-based helpers (:func:`rank_of_relevant`, :func:`recall_from_ranks`,
 :func:`ndcg_from_ranks`) are what the evaluation harness uses on large batches.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -97,8 +98,11 @@ def relevant_pairs(relevant: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """Flatten a per-user list of relevant item arrays into deduplicated (row, item) pairs."""
     lens = np.fromiter((len(r) for r in relevant), dtype=np.int64, count=len(relevant))
     rows = np.repeat(np.arange(len(relevant), dtype=np.int64), lens)
-    items = (np.concatenate([np.asarray(r, dtype=np.int64).ravel() for r in relevant])
-             if lens.sum() else np.empty(0, dtype=np.int64))
+    items = (
+        np.concatenate([np.asarray(r, dtype=np.int64).ravel() for r in relevant])
+        if lens.sum()
+        else np.empty(0, dtype=np.int64)
+    )
     if len(items):
         pairs = np.unique(np.stack([rows, items], axis=1), axis=0)
         rows, items = pairs[:, 0], pairs[:, 1]
@@ -169,8 +173,9 @@ def idcg_at_k(rel_rows: np.ndarray, gains: np.ndarray, n_users: int, k: int) -> 
     return np.bincount(r[keep], weights=g[keep] * disc, minlength=n_users)
 
 
-def ndcg_from_ranks(ranks: np.ndarray, rel_rows: np.ndarray, gains: np.ndarray,
-                    n_users: int, k: int, idcg: np.ndarray | None = None) -> np.ndarray:
+def ndcg_from_ranks(
+    ranks: np.ndarray, rel_rows: np.ndarray, gains: np.ndarray, n_users: int, k: int, idcg: np.ndarray | None = None
+) -> np.ndarray:
     """Per-user NDCG@k from :func:`rank_of_relevant` output and per-pair gains.
 
     Users with no relevant pair or zero ideal DCG get ``NaN``.

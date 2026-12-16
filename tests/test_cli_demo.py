@@ -2,6 +2,7 @@
 
 CPU only, no network (the MAL client is replaced by a fake).
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -15,9 +16,22 @@ from animerec import cli
 from animerec.data.schema import Status
 
 DEMO_ARGS = ["--n-users", "600", "--n-anime", "150", "--seed", "0"]
-COMMANDS = {"inspect-raw", "ingest", "sweep-catalogue", "build-franchises", "build-split", "embed-text",
-            "build-features", "train-baselines", "train-two-tower", "train-ranker", "evaluate", "recommend",
-            "auth", "demo"}
+COMMANDS = {
+    "inspect-raw",
+    "ingest",
+    "sweep-catalogue",
+    "build-franchises",
+    "build-split",
+    "embed-text",
+    "build-features",
+    "train-baselines",
+    "train-two-tower",
+    "train-ranker",
+    "evaluate",
+    "recommend",
+    "auth",
+    "demo",
+}
 
 
 class FakeClient:
@@ -56,8 +70,15 @@ def test_parser_has_every_command():
 def test_demo_runs_end_to_end(demo):
     workdir, out = demo
     art = workdir / "artifacts"
-    for name in ("item_features.npz", "ease.npz", "itemknn.npz", "two_tower", "ranker", "item_vectors.npy",
-                 "eval_report.json"):
+    for name in (
+        "item_features.npz",
+        "ease.npz",
+        "itemknn.npz",
+        "two_tower",
+        "ranker",
+        "item_vectors.npy",
+        "eval_report.json",
+    ):
         assert (art / name).exists(), name
     assert (workdir / "data/processed/franchises.parquet").exists()
     cfg = cli.load_config(workdir / cli.DEMO_CONFIG_NAME, root=workdir)
@@ -73,7 +94,7 @@ def test_demo_runs_end_to_end(demo):
     assert cold["n_cold_evaluable"] > 0 and cold["ks"] == [5, 10]
     res = cold["results"]
     assert {"most_popular", "ease", "two_tower", "content", "ranked"} <= set(res)
-    assert res["ease"]["recall@10"] == 0          # EASE cannot score items without train rows
+    assert res["ease"]["recall@10"] == 0  # EASE cannot score items without train rows
     assert res["content"]["recall@10"] > 0 and res["two_tower"]["recall@10"] > 0
     assert (workdir / "data/processed/split_cold4/meta.json").exists()
 
@@ -97,14 +118,24 @@ def _api_entries(workdir: Path) -> list[dict]:
     raw = pd.read_parquet(workdir / "data/raw/ulist_anime.parquet")
     counts = raw.groupby("user_id").size()
     user = raw[raw.user_id == counts[counts >= 20].index[0]]
-    return [{"anime_id": int(r.anime_id), "status": int(r.status), "score": int(r.score), "num_watched": 0,
-             "updated_at": r.updated_at} for r in user.itertuples()]
+    return [
+        {
+            "anime_id": int(r.anime_id),
+            "status": int(r.status),
+            "score": int(r.score),
+            "num_watched": 0,
+            "updated_at": r.updated_at,
+        }
+        for r in user.itertuples()
+    ]
 
 
 def test_recommend_command_json(demo, capsys, monkeypatch):
     workdir, _ = demo
     entries = _api_entries(workdir)
-    monkeypatch.setattr("animerec.mal_api.MalClient.from_config", classmethod(lambda cls, cfg, **kw: FakeClient(entries)))
+    monkeypatch.setattr(
+        "animerec.mal_api.MalClient.from_config", classmethod(lambda cls, cfg, **kw: FakeClient(entries))
+    )
     code = cli.main(["-q", *_on(workdir), "recommend", "someone", "--top-n", "5", "--json"])
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
@@ -120,8 +151,10 @@ def test_recommend_command_private_list(demo, capsys, monkeypatch):
     from animerec.mal_api import PrivateList
 
     workdir, _ = demo
-    monkeypatch.setattr("animerec.mal_api.MalClient.from_config",
-                        classmethod(lambda cls, cfg, **kw: FakeClient(exc=PrivateList("private"))))
+    monkeypatch.setattr(
+        "animerec.mal_api.MalClient.from_config",
+        classmethod(lambda cls, cfg, **kw: FakeClient(exc=PrivateList("private"))),
+    )
     code = cli.main(["-q", *_on(workdir), "recommend", "someone"])
     assert code == 0
     out = capsys.readouterr().out
@@ -167,7 +200,7 @@ def test_serving_sources_match_ranker_training(demo):
     with_content["candidates"]["sources"] = [*cfg["candidates"]["sources"], "content"]
     pipe = Pipeline.load(with_content)
     assert (workdir / "artifacts/item_vectors.npy").exists()
-    assert sp.issparse(pipe.sources["content"].vectors)                   # item features, as in training
+    assert sp.issparse(pipe.sources["content"].vectors)  # item features, as in training
     np.testing.assert_allclose(pipe.sources["content"].score(hs), offline["content"].score(hs), atol=1e-6)
 
 

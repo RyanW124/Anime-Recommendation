@@ -12,13 +12,15 @@ cutoff, ``content`` from the item features, ``franchise_next`` with the split's 
 mean). The live catalogue (``anime.parquet``) is used only for the non-ranker paths
 (rank fusion and the cold-start fallback's seasonal popularity), filters and display.
 """
+
 from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -37,11 +39,11 @@ logger = logging.getLogger(__name__)
 # Source names that are not personalised (used for reasons and the fallback).
 POPULAR_SOURCES = frozenset({"seasonal_popular", "most_popular", "popular"})
 FALLBACK_SOURCES = ("seasonal_popular", "popular", "content")
-RRF_K = 60.0                       # reciprocal-rank-fusion constant when no ranker is available
+RRF_K = 60.0  # reciprocal-rank-fusion constant when no ranker is available
 VALID_STATUSES = frozenset(int(s) for s in Status)
 
 CandidateFn = Callable[..., pd.DataFrame]
-FeatureFn = Callable[..., pd.DataFrame]   # same signature as ranker.build_features
+FeatureFn = Callable[..., pd.DataFrame]  # same signature as ranker.build_features
 
 # Fallback reasons stored in Recommendations.fallback
 FALLBACK_PRIVATE = "private_list"
@@ -67,11 +69,17 @@ class Recommendations:
 
     def to_dict(self) -> dict:
         """JSON-serialisable view."""
+
         def records(df: pd.DataFrame) -> list[dict]:
             out = df.astype(object).where(df.notna(), None)
             return out.to_dict(orient="records")
-        return {"items": records(self.items), "ptw_shelf": records(self.ptw_shelf),
-                "fallback": self.fallback, "stats": _jsonable(self.stats)}
+
+        return {
+            "items": records(self.items),
+            "ptw_shelf": records(self.ptw_shelf),
+            "fallback": self.fallback,
+            "stats": _jsonable(self.stats),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -105,7 +113,7 @@ class CataloguePopular:
         vals = pop["num_list_users"].fillna(0).to_numpy(dtype=np.float64)
         self._scores[pop["item_idx"].to_numpy(dtype=np.int64)] = np.log1p(np.maximum(vals, 0)).astype(np.float32)
 
-    def fit(self, data: Any) -> "CataloguePopular":
+    def fit(self, data: Any) -> CataloguePopular:
         return self
 
     def score(self, histories: list[UserHistory]) -> np.ndarray:
@@ -115,7 +123,7 @@ class CataloguePopular:
         raise NotImplementedError
 
     @classmethod
-    def load(cls, path: str) -> "CataloguePopular":  # pragma: no cover
+    def load(cls, path: str) -> CataloguePopular:  # pragma: no cover
         raise NotImplementedError
 
 
@@ -138,15 +146,26 @@ class Pipeline:
         ``candidates.generate_candidates`` and ``ranker.build_features`` (with a cached ``FeatureContext``).
     """
 
-    def __init__(self, cfg: Config | Mapping[str, Any], items: pd.DataFrame, anime: pd.DataFrame | None, *,
-                 item_stats: pd.DataFrame | None = None, meta: dict | None = None,
-                 franchises: pd.DataFrame | None = None, features: Any = None,
-                 item_vectors: np.ndarray | None = None,
-                 sources: Mapping[str, Recommender] | None = None,
-                 fallback_sources: Mapping[str, Recommender] | None = None,
-                 ranker: Any = None, rerank_cfg: RerankConfig | None = None,
-                 candidate_fn: CandidateFn | None = None, feature_fn: FeatureFn | None = None,
-                 ref_ts: pd.Timestamp | None = None, loaded: dict | None = None) -> None:
+    def __init__(
+        self,
+        cfg: Config | Mapping[str, Any],
+        items: pd.DataFrame,
+        anime: pd.DataFrame | None,
+        *,
+        item_stats: pd.DataFrame | None = None,
+        meta: dict | None = None,
+        franchises: pd.DataFrame | None = None,
+        features: Any = None,
+        item_vectors: np.ndarray | None = None,
+        sources: Mapping[str, Recommender] | None = None,
+        fallback_sources: Mapping[str, Recommender] | None = None,
+        ranker: Any = None,
+        rerank_cfg: RerankConfig | None = None,
+        candidate_fn: CandidateFn | None = None,
+        feature_fn: FeatureFn | None = None,
+        ref_ts: pd.Timestamp | None = None,
+        loaded: dict | None = None,
+    ) -> None:
         self.cfg = cfg
         self.items = items.sort_values("item_idx").reset_index(drop=True)
         self.anime = anime
@@ -173,13 +192,14 @@ class Pipeline:
         self.min_rated = int(serve.get("min_rated_for_personal", 5))
         self.per_source = int(cands.get("per_source", 300))
         self._titles = self._title_array()
-        self._by_anime_id = pd.Series(self.items["item_idx"].to_numpy(dtype=np.int64),
-                                      index=self.items["anime_id"].to_numpy(dtype=np.int64))
+        self._by_anime_id = pd.Series(
+            self.items["item_idx"].to_numpy(dtype=np.int64), index=self.items["anime_id"].to_numpy(dtype=np.int64)
+        )
         self._by_anime_id = self._by_anime_id[~self._by_anime_id.index.duplicated()]
 
     # ------------------------------------------------------------------ loading
     @classmethod
-    def load(cls, cfg: Config, *, device: str = "cpu") -> "Pipeline":
+    def load(cls, cfg: Config, *, device: str = "cpu") -> Pipeline:
         """Load every artifact that exists; missing stages are skipped with a warning.
 
         Needs at least the item index (``split/item_index.parquet``) or the catalogue
@@ -205,8 +225,10 @@ class Pipeline:
             items = pd.DataFrame({"item_idx": np.arange(len(ids), dtype=np.int32), "anime_id": ids.astype(np.int32)})
             item_stats, meta = None, {}
         else:
-            raise FileNotFoundError(f"Neither {split_dir / 'item_index.parquet'} nor {processed / 'anime.parquet'} "
-                                    "exists; run `animerec sweep-catalogue` and `animerec build-split` first.")
+            raise FileNotFoundError(
+                f"Neither {split_dir / 'item_index.parquet'} nor {processed / 'anime.parquet'} "
+                "exists; run `animerec sweep-catalogue` and `animerec build-split` first."
+            )
         if anime is None:
             logger.warning("anime.parquet missing: no titles, filters or seasonal source")
 
@@ -223,8 +245,9 @@ class Pipeline:
             _skip("item_features", loaded, "item_features.npz missing (run build-features)")
 
         sources: dict[str, Recommender] = {}
-        wanted = list(cfg.section("candidates").get("sources", ["ease", "two_tower", "seasonal_popular",
-                                                                  "franchise_next"]))
+        wanted = list(
+            cfg.section("candidates").get("sources", ["ease", "two_tower", "seasonal_popular", "franchise_next"])
+        )
         now = pd.Timestamp.now(tz="UTC")
         live_pop: Recommender | None = None
         if anime is not None:
@@ -246,8 +269,9 @@ class Pipeline:
                 if features is None:
                     _skip("two_tower", loaded, "needs item_features")
                 else:
-                    src = _try_path("two_tower", loaded, artifacts / "two_tower",
-                                    lambda p: _load_two_tower(p, features, device))
+                    src = _try_path(
+                        "two_tower", loaded, artifacts / "two_tower", lambda p: _load_two_tower(p, features, device)
+                    )
             elif name == "seasonal_popular":
                 src = split_pop if split_pop is not None else live_pop
             elif name == "franchise_next":
@@ -256,7 +280,7 @@ class Pipeline:
                 else:
                     src = _try("franchise_next", loaded, lambda: _franchise_next(franchises, items, global_mean))
             elif name == "content":
-                pass                                  # built below, once the item vectors are known
+                pass  # built below, once the item vectors are known
             else:
                 _skip(name, loaded, "unknown source name")
             if src is not None:
@@ -275,8 +299,9 @@ class Pipeline:
             # features only); the two-tower item-vector variant is kept for the fallback
             personal_content = content
             if features is not None and item_vectors is not None:
-                personal_content = _try("content_source", loaded,
-                                        lambda: _content_similarity(features, None, global_mean))
+                personal_content = _try(
+                    "content_source", loaded, lambda: _content_similarity(features, None, global_mean)
+                )
             if personal_content is not None:
                 sources["content"] = personal_content
 
@@ -306,12 +331,24 @@ class Pipeline:
                 ranker = None
 
         if ranker is None and live_pop is not None and "seasonal_popular" in sources:
-            sources["seasonal_popular"] = live_pop    # rank fusion only: the fresh live variant is better
-        logger.info("pipeline loaded: sources=%s fallback=%s ranker=%s", list(sources), list(fallback),
-                    ranker is not None)
-        return cls(cfg, items, anime, item_stats=item_stats, meta=meta, franchises=franchises, features=features,
-                   item_vectors=item_vectors, sources=sources, fallback_sources=fallback, ranker=ranker,
-                   loaded=loaded)
+            sources["seasonal_popular"] = live_pop  # rank fusion only: the fresh live variant is better
+        logger.info(
+            "pipeline loaded: sources=%s fallback=%s ranker=%s", list(sources), list(fallback), ranker is not None
+        )
+        return cls(
+            cfg,
+            items,
+            anime,
+            item_stats=item_stats,
+            meta=meta,
+            franchises=franchises,
+            features=features,
+            item_vectors=item_vectors,
+            sources=sources,
+            fallback_sources=fallback,
+            ranker=ranker,
+            loaded=loaded,
+        )
 
     def titles(self, item_idx: np.ndarray | Sequence[int]) -> list[str]:
         """Display titles for item indices."""
@@ -324,8 +361,15 @@ class Pipeline:
         Entries are ordered by ``updated_at`` (oldest first, unknown first), duplicates keep
         the most recent. Anime missing from the item index are skipped and counted.
         """
-        stats: dict[str, Any] = {"n_entries": len(entries), "n_mapped": 0, "n_unknown": 0,
-                                 "unknown_anime_ids": [], "n_bad_status": 0, "n_rated": 0, "n_ptw": 0}
+        stats: dict[str, Any] = {
+            "n_entries": len(entries),
+            "n_mapped": 0,
+            "n_unknown": 0,
+            "unknown_anime_ids": [],
+            "n_bad_status": 0,
+            "n_rated": 0,
+            "n_ptw": 0,
+        }
         if not entries:
             return UserHistory(np.empty(0, np.int32), np.empty(0, np.int8), np.empty(0, np.int8)), stats
         df = pd.DataFrame(entries)
@@ -353,8 +397,11 @@ class Pipeline:
         stats["n_rated"] = int((score > 0).sum())
         stats["n_ptw"] = int((status == int(Status.PLAN_TO_WATCH)).sum())
         if stats["n_unknown"]:
-            logger.info("%d list entries are not in the item index (e.g. %s)", stats["n_unknown"],
-                        stats["unknown_anime_ids"][:5])
+            logger.info(
+                "%d list entries are not in the item index (e.g. %s)",
+                stats["n_unknown"],
+                stats["unknown_anime_ids"][:5],
+            )
         return history, stats
 
     # ------------------------------------------------------------------ recommending
@@ -375,28 +422,40 @@ class Pipeline:
         if scores is None:
             scores = rrf_score(cands, list(self.sources))
         result = self._finish(history, cands, scores, list(self.sources), cfg, fallback=None)
-        result.stats.update(n_candidates=int(len(cands)), ranker=used_ranker, sources=list(self.sources),
-                            seconds=round(time.perf_counter() - t0, 4))
+        result.stats.update(
+            n_candidates=int(len(cands)),
+            ranker=used_ranker,
+            sources=list(self.sources),
+            seconds=round(time.perf_counter() - t0, 4),
+        )
         return result
 
     def recommend_fallback(self, history: UserHistory, reason: str, top_n: int | None = None) -> Recommendations:
         """Cold-start path: seasonal popular + content similarity, fused by rank."""
         t0 = time.perf_counter()
         cfg = self.rerank_cfg.with_top_n(top_n)
-        sources = {k: v for k, v in self.fallback_sources.items()
-                   if k != "content" or (history is not None and len(history) > 0)}
+        sources = {
+            k: v
+            for k, v in self.fallback_sources.items()
+            if k != "content" or (history is not None and len(history) > 0)
+        }
         if not sources and self.anime is not None and "num_list_users" in self.anime.columns:
             sources = {"popular": CataloguePopular(self.items, self.anime)}
         mask = ~self.lookup.allowed(cfg)
         cands = self._candidates(history, sources, mask)
         scores = rrf_score(cands, list(sources))
         result = self._finish(history, cands, scores, list(sources), cfg, fallback=reason)
-        result.stats.update(n_candidates=int(len(cands)), ranker=False, sources=list(sources),
-                            seconds=round(time.perf_counter() - t0, 4))
+        result.stats.update(
+            n_candidates=int(len(cands)),
+            ranker=False,
+            sources=list(sources),
+            seconds=round(time.perf_counter() - t0, 4),
+        )
         return result
 
-    def recommend_username(self, username: str, client: "MalClient | None" = None,
-                           top_n: int | None = None) -> Recommendations:
+    def recommend_username(
+        self, username: str, client: MalClient | None = None, top_n: int | None = None
+    ) -> Recommendations:
         """Fetch a public MAL list and recommend; private/unknown/sparse lists use the fallback.
 
         ``Throttled`` and other API errors propagate to the caller.
@@ -436,16 +495,34 @@ class Pipeline:
         ref_ts = self.ref_ts or pd.Timestamp.now(tz="UTC")
         try:
             if self._feature_fn is not None:
-                X = self._feature_fn(cands, [history], self.items, self.item_stats, self.features,
-                                     self.franchises, self.global_mean, ref_ts)
+                X = self._feature_fn(
+                    cands,
+                    [history],
+                    self.items,
+                    self.item_stats,
+                    self.features,
+                    self.franchises,
+                    self.global_mean,
+                    ref_ts,
+                )
             else:
                 from animerec.ranker import FeatureContext, build_features
 
-                if self._feature_context is None:      # item-side arrays: built once per process
-                    self._feature_context = FeatureContext.build(self.items, self.item_stats, self.features,
-                                                                 self.franchises, ref_ts)
-                X = build_features(cands, [history], self.items, self.item_stats, self.features, self.franchises,
-                                   self.global_mean, ref_ts, context=self._feature_context)
+                if self._feature_context is None:  # item-side arrays: built once per process
+                    self._feature_context = FeatureContext.build(
+                        self.items, self.item_stats, self.features, self.franchises, ref_ts
+                    )
+                X = build_features(
+                    cands,
+                    [history],
+                    self.items,
+                    self.item_stats,
+                    self.features,
+                    self.franchises,
+                    self.global_mean,
+                    ref_ts,
+                    context=self._feature_context,
+                )
         except Exception:  # noqa: BLE001 - serving degrades to rank fusion rather than failing
             logger.exception("ranker feature build failed; using rank fusion")
             return None
@@ -471,18 +548,36 @@ class Pipeline:
             return np.where(np.isfinite(row), row, np.nan)
         return out
 
-    def _finish(self, history: UserHistory, cands: pd.DataFrame, scores: np.ndarray, source_names: list[str],
-                cfg: RerankConfig, fallback: str | None) -> Recommendations:
-        ranked = pd.DataFrame({"item_idx": cands["item_idx"].to_numpy(dtype=np.int64),
-                               "score": np.asarray(scores, dtype=np.float64)})
+    def _finish(
+        self,
+        history: UserHistory,
+        cands: pd.DataFrame,
+        scores: np.ndarray,
+        source_names: list[str],
+        cfg: RerankConfig,
+        fallback: str | None,
+    ) -> Recommendations:
+        ranked = pd.DataFrame(
+            {"item_idx": cands["item_idx"].to_numpy(dtype=np.int64), "score": np.asarray(scores, dtype=np.float64)}
+        )
         ranked["sources"] = _source_labels(cands, source_names)
         ranked = ranked.sort_values("score", ascending=False, kind="stable")
         hist_idx = history.item_idx.astype(np.int64)
         ptw = np.unique(hist_idx[history.status == int(Status.PLAN_TO_WATCH)])
         if len(ptw):
-            ranked = pd.concat([ranked, pd.DataFrame({"item_idx": ptw, "score": self._ptw_scores(history, ptw,
-                                                                                                 source_names),
-                                                      "sources": "plan_to_watch"})], ignore_index=True)
+            ranked = pd.concat(
+                [
+                    ranked,
+                    pd.DataFrame(
+                        {
+                            "item_idx": ptw,
+                            "score": self._ptw_scores(history, ptw, source_names),
+                            "sources": "plan_to_watch",
+                        }
+                    ),
+                ],
+                ignore_index=True,
+            )
         main, shelf = rerank_with_lookup(history, ranked, self.lookup, self.item_vectors, cfg)
         items = main.assign(title=self._titles[main["item_idx"].to_numpy(dtype=np.int64)])
         items["reason"] = self._reasons(history, main)
@@ -490,8 +585,12 @@ class Pipeline:
         shelf = shelf.assign(title=self._titles[shelf["item_idx"].to_numpy(dtype=np.int64)])
         shelf = shelf[["anime_id", "title", "score", "item_idx"]].reset_index(drop=True)
         n_rated = int((history.score > 0).sum()) if history is not None else 0
-        stats = {"n_history": len(history), "n_rated": n_rated, "loaded": dict(self.loaded),
-                 "n_replaced_by_sequel_gate": int((main["replaced_from"] >= 0).sum())}
+        stats = {
+            "n_history": len(history),
+            "n_rated": n_rated,
+            "loaded": dict(self.loaded),
+            "n_replaced_by_sequel_gate": int((main["replaced_from"] >= 0).sum()),
+        }
         return Recommendations(items=items, ptw_shelf=shelf, fallback=fallback, stats=stats)
 
     def _reasons(self, history: UserHistory, main: pd.DataFrame) -> list[str]:
@@ -545,11 +644,11 @@ class Pipeline:
         liked = liked[(liked >= 0) & (liked < self._sim_vectors.shape[0])]
         if not len(liked):
             return out
-        sims = self._sim_vectors[rec_idx] @ self._sim_vectors[liked].T      # [n_rec, n_liked], small
+        sims = self._sim_vectors[rec_idx] @ self._sim_vectors[liked].T  # [n_rec, n_liked], small
         best = sims.argmax(axis=1)
         ok = sims[np.arange(len(rec_idx)), best] > 0
         titles = self._titles[liked[best]]
-        return [str(t) if o else None for t, o in zip(titles, ok)]
+        return [str(t) if o else None for t, o in zip(titles, ok, strict=True)]
 
     def _franchise_anchor(self, history: UserHistory, rec_idx: np.ndarray) -> list[tuple[str, int] | None]:
         """(title, order) of the latest-ordered entry the user watched in each recommendation's franchise."""
@@ -557,15 +656,14 @@ class Pipeline:
         if history is None or len(history) == 0:
             return out
         h = history.item_idx.astype(np.int64)
-        seen = h[np.isin(history.status, [int(Status.COMPLETED), int(Status.WATCHING)])
-                 & (h >= 0) & (h < self.n_items)]
+        seen = h[np.isin(history.status, [int(Status.COMPLETED), int(Status.WATCHING)]) & (h >= 0) & (h < self.n_items)]
         seen = seen[self.lookup.has_franchise[seen]]
         if not len(seen):
             return out
         fr, order = self.lookup.franchise, self.lookup.order
         df = pd.DataFrame({"f": fr[seen], "order": order[seen], "item": seen})
         df = df.sort_values(["f", "order"], kind="stable").drop_duplicates("f", keep="last")
-        anchor = dict(zip(df["f"].tolist(), df["item"].tolist()))
+        anchor = dict(zip(df["f"].tolist(), df["item"].tolist(), strict=True))
         for i, f in enumerate(fr[rec_idx].tolist()):
             item = anchor.get(f)
             if item is not None:
@@ -575,8 +673,9 @@ class Pipeline:
     def _title_array(self) -> np.ndarray:
         titles = np.array([f"anime {a}" for a in self.lookup.anime_id], dtype=object)
         if self.anime is not None and "title" in self.anime.columns:
-            t = self.items[["item_idx", "anime_id"]].merge(self.anime[["anime_id", "title"]].drop_duplicates("anime_id"),
-                                                           on="anime_id", how="left")
+            t = self.items[["item_idx", "anime_id"]].merge(
+                self.anime[["anime_id", "title"]].drop_duplicates("anime_id"), on="anime_id", how="left"
+            )
             ok = t["title"].notna().to_numpy()
             titles[t["item_idx"].to_numpy(dtype=np.int64)[ok]] = t["title"].to_numpy(dtype=object)[ok]
         return titles
@@ -602,8 +701,9 @@ def _status_code(value: Any) -> float:
 def _liked_items(history: UserHistory, global_mean: float) -> np.ndarray:
     """History items the user liked (grade >= 2), else weak positives (grade >= 1), most recent first."""
     scored = history.score > 0
-    mean = shrunk_user_mean(np.array([history.score[scored].astype(np.float64).sum()]),
-                            np.array([float(scored.sum())]), global_mean)[0]
+    mean = shrunk_user_mean(
+        np.array([history.score[scored].astype(np.float64).sum()]), np.array([float(scored.sum())]), global_mean
+    )[0]
     g = grade(history.score, history.status, np.full(len(history), mean, dtype=np.float32))
     for threshold in (2, 1):
         sel = history.item_idx[g >= threshold].astype(np.int64)[::-1]
@@ -645,7 +745,7 @@ def _content_vectors(features: Any) -> np.ndarray | None:
         multi = np.zeros((n, n_genres), dtype=np.float32)
         rows = np.repeat(np.arange(n), genre_idx.shape[1])
         multi[rows, genre_idx.ravel()] = 1.0
-        multi[:, 0] = 0.0                                    # padding
+        multi[:, 0] = 0.0  # padding
         parts = [multi]
         text = getattr(features, "text", None)
         if text is not None and np.any(text):
@@ -698,55 +798,66 @@ def _read_parquet(path: Path) -> pd.DataFrame | None:
 # Lazy imports of other owners' modules (keeps this module importable while they are built).
 def _load_split(split_dir: Path) -> Any:
     from animerec.data.splits import load_split
+
     return load_split(split_dir)
 
 
 def _load_franchises(processed: Path) -> pd.DataFrame:
     from animerec.data.franchise import load_franchises
+
     return load_franchises(processed)
 
 
 def _load_item_features(path: Path) -> Any:
     from animerec.data.features import ItemFeatures
+
     return ItemFeatures.load(path)
 
 
 def _load_ease(path: Path) -> Recommender:
     from animerec.models.ease import EASE
+
     return EASE.load(str(path))
 
 
 def _load_itemknn(path: Path) -> Recommender:
     from animerec.models.itemknn import ItemKNN
+
     return ItemKNN.load(str(path))
 
 
 def _load_two_tower(path: Path, features: Any, device: str) -> Recommender:
     from animerec.models.two_tower import TwoTowerRecommender
+
     return TwoTowerRecommender.load(str(path), features, device=device)
 
 
 def _seasonal_from_live(items: pd.DataFrame, anime: pd.DataFrame, ref: pd.Timestamp) -> Recommender:
     from animerec.models.popularity import SeasonalPopular
+
     return SeasonalPopular.from_live(items, anime, ref)
 
 
 def _seasonal_from_split(split: Any) -> Recommender:
     from animerec.models.popularity import SeasonalPopular
+
     return SeasonalPopular.from_split_stats(split.items, split.item_stats, split.meta)
 
 
 def _franchise_next(franchises: pd.DataFrame, items: pd.DataFrame, global_mean: float) -> Recommender:
     """FranchiseNext with the split's global mean, as ``FranchiseNext(...).fit(train_data)`` sets it offline."""
     from animerec.candidates import FranchiseNext
+
     return FranchiseNext(franchises, items, global_mean=global_mean)
 
 
 def _content_similarity(features: Any, item_vectors: np.ndarray | None, global_mean: float) -> Recommender:
     from animerec.candidates import ContentSimilarity
+
     return ContentSimilarity(features, item_vectors=item_vectors, global_mean=global_mean)
 
 
 def _load_ranker(path: Path) -> Any:
     from animerec.ranker import Ranker
+
     return Ranker.load(str(path))

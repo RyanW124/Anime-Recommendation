@@ -11,6 +11,7 @@ then the top ``max(ks)`` items are compared with the fold's targets. Users witho
 target left after filtering are skipped. Metrics are computed batch by batch so memory
 stays bounded by ``batch_size x n_items`` scores.
 """
+
 from __future__ import annotations
 
 import logging
@@ -37,8 +38,9 @@ if TYPE_CHECKING:  # pragma: no cover
 log = logging.getLogger(__name__)
 
 
-def score_in_batches(model: Recommender, histories: Sequence[UserHistory], batch_size: int
-                     ) -> Iterator[tuple[slice, np.ndarray]]:
+def score_in_batches(
+    model: Recommender, histories: Sequence[UserHistory], batch_size: int
+) -> Iterator[tuple[slice, np.ndarray]]:
     """Yield ``(slice into histories, float32 scores [batch, n_items])`` batch by batch."""
     batch_size = max(1, int(batch_size))
     for start in range(0, len(histories), batch_size):
@@ -72,9 +74,16 @@ def _franchise_ids(franchise_of: np.ndarray, n_items: int) -> np.ndarray:
     return fr
 
 
-def evaluate(model: Recommender, split: "Split", fold: str = "test", ks: Sequence[int] = (20, 100, 300),
-             item_subset: np.ndarray | None = None, batch_size: int = 1024,
-             franchise_of: np.ndarray | None = None, niche_buckets: int = 3) -> dict:
+def evaluate(
+    model: Recommender,
+    split: Split,
+    fold: str = "test",
+    ks: Sequence[int] = (20, 100, 300),
+    item_subset: np.ndarray | None = None,
+    batch_size: int = 1024,
+    franchise_of: np.ndarray | None = None,
+    niche_buckets: int = 3,
+) -> dict:
     """Evaluate ``model`` on a split fold with full-catalogue ranking metrics.
 
     Returns a dict with ``model``, ``fold``, ``n_users``, ``n_targets``, ``n_items_eval`` and for
@@ -108,8 +117,7 @@ def evaluate(model: Recommender, split: "Split", fold: str = "test", ks: Sequenc
     user_keys = np.fromiter((h.user_key for h in histories), dtype=np.int64, count=len(histories))
     t_items = targets["item_idx"].to_numpy(dtype=np.int64)
     t_rows = pd.Index(user_keys).get_indexer(targets["user_key"].to_numpy(dtype=np.int64))
-    t_grade = (targets["grade"].to_numpy(dtype=np.float64) if "grade" in targets.columns
-               else np.ones(len(targets)))
+    t_grade = targets["grade"].to_numpy(dtype=np.float64) if "grade" in targets.columns else np.ones(len(targets))
     keep = (t_rows >= 0) & (t_items >= 0) & (t_items < n_items)
     keep[keep] &= allowed[t_items[keep]]
     t_rows, t_items, t_grade = t_rows[keep], t_items[keep], t_grade[keep]
@@ -124,22 +132,35 @@ def evaluate(model: Recommender, split: "Split", fold: str = "test", ks: Sequenc
     # ---- keep only users with targets; re-index rows densely ----
     eval_rows = np.unique(t_rows)
     n_users = len(eval_rows)
-    result: dict = {"model": getattr(model, "name", type(model).__name__), "fold": fold,
-                    "n_users": n_users, "n_targets": int(len(t_rows)), "n_items_eval": n_allowed,
-                    "ks": ks}
+    result: dict = {
+        "model": getattr(model, "name", type(model).__name__),
+        "fold": fold,
+        "n_users": n_users,
+        "n_targets": int(len(t_rows)),
+        "n_items_eval": n_allowed,
+        "ks": ks,
+    }
     if n_users == 0:
         log.warning("evaluate(%s): no users with targets in fold %r", result["model"], fold)
         for k in ks:
-            result.update({f"recall@{k}": np.nan, f"ndcg@{k}": np.nan, f"coverage@{k}": np.nan,
-                           f"pop@{k}": np.nan, f"recall@{k}_by_niche": [], f"ndcg@{k}_by_niche": []})
+            result.update(
+                {
+                    f"recall@{k}": np.nan,
+                    f"ndcg@{k}": np.nan,
+                    f"coverage@{k}": np.nan,
+                    f"pop@{k}": np.nan,
+                    f"recall@{k}_by_niche": [],
+                    f"ndcg@{k}_by_niche": [],
+                }
+            )
             if franchise_of is not None:
                 result[f"franchise_recall@{k}"] = np.nan
         result["niche_edges"] = []
         return result
-    dense = np.searchsorted(eval_rows, t_rows)        # target -> eval user position
+    dense = np.searchsorted(eval_rows, t_rows)  # target -> eval user position
     eval_hist = [histories[i] for i in eval_rows]
     gains = gains_from_grades(t_grade)
-    starts = np.searchsorted(dense, np.arange(n_users + 1))   # targets are sorted by user
+    starts = np.searchsorted(dense, np.arange(n_users + 1))  # targets are sorted by user
 
     fr = _franchise_ids(franchise_of, n_items) if franchise_of is not None else None
 
@@ -154,14 +175,18 @@ def evaluate(model: Recommender, split: "Split", fold: str = "test", ks: Sequenc
     for sl, scores in score_in_batches(model, eval_hist, batch_size):
         scores = _writable_copy(scores)
         if scores.shape != (sl.stop - sl.start, n_items):
-            raise ValueError(f"{result['model']}.score returned shape {scores.shape}, "
-                             f"expected {(sl.stop - sl.start, n_items)}")
+            raise ValueError(
+                f"{result['model']}.score returned shape {scores.shape}, expected {(sl.stop - sl.start, n_items)}"
+            )
         m = scores.shape[0]
         batch_hist = eval_hist[sl]
         lens = np.fromiter((len(h) for h in batch_hist), dtype=np.int64, count=m)
         h_rows = np.repeat(np.arange(m), lens)
-        h_items = (np.concatenate([h.item_idx for h in batch_hist]).astype(np.int64)
-                   if lens.sum() else np.empty(0, dtype=np.int64))
+        h_items = (
+            np.concatenate([h.item_idx for h in batch_hist]).astype(np.int64)
+            if lens.sum()
+            else np.empty(0, dtype=np.int64)
+        )
         valid_h = (h_items >= 0) & (h_items < n_items)
         h_rows, h_items = h_rows[valid_h], h_items[valid_h]
 
@@ -197,8 +222,7 @@ def evaluate(model: Recommender, split: "Split", fold: str = "test", ks: Sequenc
     # ---- niche buckets over evaluated users (bucket 0 = lowest mean popularity) ----
     nb = max(1, int(niche_buckets))
     finite = np.isfinite(user_pop)
-    edges = (np.quantile(user_pop[finite], np.linspace(0, 1, nb + 1)[1:-1]) if finite.any()
-             else np.zeros(nb - 1))
+    edges = np.quantile(user_pop[finite], np.linspace(0, 1, nb + 1)[1:-1]) if finite.any() else np.zeros(nb - 1)
     bucket = np.searchsorted(edges, np.where(finite, user_pop, -np.inf), side="right")
 
     def by_bucket(v: np.ndarray) -> list[float]:
@@ -215,13 +239,18 @@ def evaluate(model: Recommender, split: "Split", fold: str = "test", ks: Sequenc
             result[f"franchise_recall@{k}"] = float(np.nanmean(fr_recall[k]))
     result["niche_edges"] = [float(e) for e in edges]
     result["niche_sizes"] = [int(np.sum(bucket == b)) for b in range(nb)]
-    log.info("evaluate(%s, %s): %d users in %.1fs, %s", result["model"], fold, n_users,
-             time.perf_counter() - t0,
-             ", ".join(f"recall@{k}={result[f'recall@{k}']:.4f}" for k in ks))
+    log.info(
+        "evaluate(%s, %s): %d users in %.1fs, %s",
+        result["model"],
+        fold,
+        n_users,
+        time.perf_counter() - t0,
+        ", ".join(f"recall@{k}={result[f'recall@{k}']:.4f}" for k in ks),
+    )
     return result
 
 
-def compare(models: list[Recommender], split: "Split", **kw) -> pd.DataFrame:
+def compare(models: list[Recommender], split: Split, **kw) -> pd.DataFrame:
     """Evaluate several models with the same settings; one row per model (indexed by name).
 
     List-valued entries (per-niche metrics) are expanded into ``<metric>_niche<b>`` columns.

@@ -1,4 +1,5 @@
 """Configuration: configs/default.toml merged with an optional override file and .env."""
+
 from __future__ import annotations
 
 import os

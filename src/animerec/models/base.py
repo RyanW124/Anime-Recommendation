@@ -4,6 +4,7 @@ Items are always addressed by ``item_idx``: the dense index from the split's
 ``item_index.parquet`` (0..n_items-1). That index covers the whole catalogue,
 warm and cold items alike, so content-based models can score new shows.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -17,10 +18,10 @@ import pandas as pd
 class UserHistory:
     """One user's list as model input. Arrays are aligned and of equal length."""
 
-    item_idx: np.ndarray            # int32, indices into the item index
-    status: np.ndarray              # int8, canonical Status codes
-    score: np.ndarray               # int8, 0 = unscored, 1..10
-    user_key: int = -1              # -1 for live users who are not in the dataset
+    item_idx: np.ndarray  # int32, indices into the item index
+    status: np.ndarray  # int8, canonical Status codes
+    score: np.ndarray  # int8, 0 = unscored, 1..10
+    user_key: int = -1  # -1 for live users who are not in the dataset
 
     def __post_init__(self) -> None:
         self.item_idx = np.asarray(self.item_idx, dtype=np.int32)
@@ -37,9 +38,9 @@ class UserHistory:
 class TrainData:
     """Everything a model may learn from. Contains NO data from after the cutoff."""
 
-    interactions: pd.DataFrame      # user_key, item_idx, status, score, updated_at (train users, pre-cutoff)
-    items: pd.DataFrame             # item index table: item_idx, anime_id, n_train, is_warm, aired_before_cutoff, ...
-    item_stats: pd.DataFrame        # per-item stats computed from `interactions` only (see splits.py)
+    interactions: pd.DataFrame  # user_key, item_idx, status, score, updated_at (train users, pre-cutoff)
+    items: pd.DataFrame  # item index table: item_idx, anime_id, n_train, is_warm, aired_before_cutoff, ...
+    item_stats: pd.DataFrame  # per-item stats computed from `interactions` only (see splits.py)
     n_items: int
     meta: dict = field(default_factory=dict)
 
@@ -55,11 +56,11 @@ class Recommender(Protocol):
 
     name: str
 
-    def fit(self, data: TrainData) -> "Recommender": ...
+    def fit(self, data: TrainData) -> Recommender: ...
 
     def score(self, histories: list[UserHistory]) -> np.ndarray: ...
 
     def save(self, path: str) -> None: ...
 
     @classmethod
-    def load(cls, path: str) -> "Recommender": ...
+    def load(cls, path: str) -> Recommender: ...

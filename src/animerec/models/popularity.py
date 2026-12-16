@@ -7,6 +7,7 @@
   catalogue's ``num_list_users`` and ``start_date``. Items outside the age window are ``-inf``,
   so it acts as a "what's airing now" candidate source.
 """
+
 from __future__ import annotations
 
 import json
@@ -84,7 +85,7 @@ class MostPopular(_StaticScorer):
 
     name = "most_popular"
 
-    def fit(self, data: TrainData) -> "MostPopular":
+    def fit(self, data: TrainData) -> MostPopular:
         n = int(data.n_items)
         if data.item_stats is not None and "n_list" in data.item_stats.columns:
             pop = _aligned(data.item_stats, "n_list", n)
@@ -94,7 +95,7 @@ class MostPopular(_StaticScorer):
         return self
 
     @classmethod
-    def load(cls, path: str) -> "MostPopular":
+    def load(cls, path: str) -> MostPopular:
         model = cls()
         model.item_scores, _ = _load_scores(path)
         return model
@@ -121,8 +122,12 @@ class SeasonalPopular(_StaticScorer):
         self.ref_date: pd.Timestamp | None = None
 
     def _params(self) -> dict:
-        return {"name": self.name, "window_days": self.window_days, "max_age_days": self.max_age_days,
-                "ref_date": None if self.ref_date is None else self.ref_date.isoformat()}
+        return {
+            "name": self.name,
+            "window_days": self.window_days,
+            "max_age_days": self.max_age_days,
+            "ref_date": None if self.ref_date is None else self.ref_date.isoformat(),
+        }
 
     def _eligible(self, start_ts: pd.Series | None, n_items: int, item_idx: np.ndarray) -> np.ndarray:
         if start_ts is None:
@@ -135,7 +140,7 @@ class SeasonalPopular(_StaticScorer):
         eligible[item_idx] = ok.fillna(False).to_numpy(dtype=bool)
         return eligible
 
-    def fit(self, data: TrainData) -> "SeasonalPopular":
+    def fit(self, data: TrainData) -> SeasonalPopular:
         n = int(data.n_items)
         inter = data.interactions
         has_ts = "updated_at" in inter.columns and inter["updated_at"].notna().any()
@@ -169,8 +174,9 @@ class SeasonalPopular(_StaticScorer):
         return self
 
     @classmethod
-    def from_split_stats(cls, items: pd.DataFrame, item_stats: pd.DataFrame, meta: dict,
-                         window_days: int = 180, max_age_days: int = 400) -> "SeasonalPopular":
+    def from_split_stats(
+        cls, items: pd.DataFrame, item_stats: pd.DataFrame, meta: dict, window_days: int = 180, max_age_days: int = 400
+    ) -> SeasonalPopular:
         """The model :meth:`fit` builds from a split's train rows, rebuilt from ``item_stats`` alone.
 
         ``item_stats.recent_pop`` is ``log1p`` of the train rows in the 180 days before the
@@ -179,15 +185,22 @@ class SeasonalPopular(_StaticScorer):
         Serving uses it as the ranker's ``seasonal_popular`` source (no train/serve skew).
         """
         n = int(items["item_idx"].max()) + 1 if len(items) else 0
-        empty = pd.DataFrame({"user_key": np.zeros(0, np.int32), "item_idx": np.zeros(0, np.int64),
-                              "status": np.zeros(0, np.int8), "score": np.zeros(0, np.int8),
-                              "updated_at": pd.Series([], dtype="datetime64[us, UTC]")})
+        empty = pd.DataFrame(
+            {
+                "user_key": np.zeros(0, np.int32),
+                "item_idx": np.zeros(0, np.int64),
+                "status": np.zeros(0, np.int8),
+                "score": np.zeros(0, np.int8),
+                "updated_at": pd.Series([], dtype="datetime64[us, UTC]"),
+            }
+        )
         data = TrainData(interactions=empty, items=items, item_stats=item_stats, n_items=n, meta=dict(meta))
         return cls(window_days=window_days, max_age_days=max_age_days).fit(data)
 
     @classmethod
-    def from_live(cls, items: pd.DataFrame, anime: pd.DataFrame, ref_date=None,
-                  window_days: int = 180, max_age_days: int = 400) -> "SeasonalPopular":
+    def from_live(
+        cls, items: pd.DataFrame, anime: pd.DataFrame, ref_date=None, window_days: int = 180, max_age_days: int = 400
+    ) -> SeasonalPopular:
         """Serving variant from the live catalogue (``num_list_users``, ``start_date``).
 
         ``items`` is the split's item index (``item_idx``, ``anime_id``); ``anime`` the catalogue.
@@ -196,18 +209,20 @@ class SeasonalPopular(_StaticScorer):
         model = cls(window_days=window_days, max_age_days=max_age_days)
         model.ref_date = _to_utc(ref_date) if ref_date is not None else pd.Timestamp.now(tz="UTC")
         merged = items[["item_idx", "anime_id"]].merge(
-            anime[["anime_id", "num_list_users", "start_date"]], on="anime_id", how="left")
+            anime[["anime_id", "num_list_users", "start_date"]], on="anime_id", how="left"
+        )
         n = int(items["item_idx"].max()) + 1 if len(items) else 0
         start = pd.to_datetime(merged["start_date"], utc=True, errors="coerce", format="ISO8601")
         eligible = model._eligible(start, n, merged["item_idx"].to_numpy())
         pop = np.zeros(n)
         pop[merged["item_idx"].to_numpy()] = np.log1p(
-            merged["num_list_users"].to_numpy(dtype=np.float64, na_value=0.0).clip(min=0))
+            merged["num_list_users"].to_numpy(dtype=np.float64, na_value=0.0).clip(min=0)
+        )
         model.item_scores = np.where(eligible, pop, -np.inf).astype(np.float32)
         return model
 
     @classmethod
-    def load(cls, path: str) -> "SeasonalPopular":
+    def load(cls, path: str) -> SeasonalPopular:
         scores, params = _load_scores(path)
         model = cls(window_days=params.get("window_days", 180), max_age_days=params.get("max_age_days", 400))
         model.item_scores = scores

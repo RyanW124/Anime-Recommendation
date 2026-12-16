@@ -18,6 +18,7 @@ Typical order for the real dump::
     animerec evaluate
     animerec recommend <username>
 """
+
 from __future__ import annotations
 
 import argparse
@@ -25,8 +26,9 @@ import json
 import logging
 import sys
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -37,8 +39,7 @@ from animerec.data.synthetic import SYNTHETIC_INGEST
 logger = logging.getLogger("animerec.cli")
 
 # Everything the evaluate command knows how to build, in display order.
-ALL_MODELS = ("most_popular", "seasonal_popular", "itemknn", "ease", "two_tower", "content", "franchise_next",
-              "ranked")
+ALL_MODELS = ("most_popular", "seasonal_popular", "itemknn", "ease", "two_tower", "content", "franchise_next", "ranked")
 # Default models for the cold-start evaluation (each is refitted on the cold split).
 COLD_MODELS = ("most_popular", "seasonal_popular", "ease", "two_tower", "content", "ranked")
 DEFAULT_TEXT_DIM = 384
@@ -55,9 +56,19 @@ DEMO_OVERRIDES: dict[str, Any] = {
     "split": {"min_item_users": 5, "min_history": 3},
     "ease": {"l2": 50.0, "topk_prune": 50, "max_items": 1000, "device": "cpu"},
     "itemknn": {"neighbours": 50},
-    "two_tower": {"dim": 16, "id_dim": 8, "text_dim": 8, "epochs": 30, "lr": 0.005, "patience": 10,
-                  "val_k": 20,
-                  "batch_users": 128, "max_history": 50, "cold_min_interactions": 5, "device": "cpu"},
+    "two_tower": {
+        "dim": 16,
+        "id_dim": 8,
+        "text_dim": 8,
+        "epochs": 30,
+        "lr": 0.005,
+        "patience": 10,
+        "val_k": 20,
+        "batch_users": 128,
+        "max_history": 50,
+        "cold_min_interactions": 5,
+        "device": "cpu",
+    },
     "candidates": {"per_source": 50},
     "ranker": {"n_estimators": 30, "num_leaves": 15, "early_stopping_rounds": 10, "candidates_per_user": 50},
     "rerank": {"top_n": 10},
@@ -77,6 +88,7 @@ def resolve_device(device: str | None) -> str:
     if device in (None, "", "auto"):
         try:
             import torch
+
             return "cuda" if torch.cuda.is_available() else "cpu"
         except ImportError:  # pragma: no cover - torch is a dependency
             return "cpu"
@@ -85,6 +97,7 @@ def resolve_device(device: str | None) -> str:
 
 def _load_split(cfg: Config, split_dir: str | Path | None = None):
     from animerec.data.splits import load_split
+
     return load_split(Path(split_dir) if split_dir else cfg.path("split"))
 
 
@@ -97,6 +110,7 @@ def _load_anime(cfg: Config) -> pd.DataFrame:
 
 def _load_franchises(cfg: Config) -> pd.DataFrame | None:
     from animerec.data.franchise import load_franchises
+
     if not (cfg.path("processed") / "franchises.parquet").exists():
         logger.warning("franchises.parquet missing: franchise features and sources are disabled")
         return None
@@ -105,6 +119,7 @@ def _load_franchises(cfg: Config) -> pd.DataFrame | None:
 
 def _load_features(cfg: Config):
     from animerec.data.features import ItemFeatures
+
     path = cfg.path("artifacts") / "item_features.npz"
     if not path.exists():
         raise FileNotFoundError(f"{path} not found: run `animerec build-features` first")
@@ -116,12 +131,20 @@ def _franchise_of(items: pd.DataFrame, franchises: pd.DataFrame | None) -> np.nd
     if franchises is None:
         return None
     from animerec.rerank import ItemLookup
+
     return ItemLookup.build(items, None, franchises).franchise
 
 
-def build_offline_models(cfg: Config, split, names: Sequence[str], *, device: str = "cpu",
-                         features=None, franchises: pd.DataFrame | None = None,
-                         strict: bool = True) -> dict[str, Any]:
+def build_offline_models(
+    cfg: Config,
+    split,
+    names: Sequence[str],
+    *,
+    device: str = "cpu",
+    features=None,
+    franchises: pd.DataFrame | None = None,
+    strict: bool = True,
+) -> dict[str, Any]:
     """Fitted/loaded recommenders as of the split's cutoff (no live stats), by name.
 
     Popularity, content and franchise models are refitted from the split (cheap); the
@@ -142,38 +165,57 @@ def build_offline_models(cfg: Config, split, names: Sequence[str], *, device: st
     def train_data():
         nonlocal data
         if data is None:
-            empty = pd.DataFrame({"user_key": np.zeros(0, np.int32), "item_idx": np.zeros(0, np.int64),
-                                  "status": np.zeros(0, np.int8), "score": np.zeros(0, np.int8),
-                                  "updated_at": pd.Series([], dtype="datetime64[us, UTC]")})
-            data = TrainData(interactions=empty, items=split.items, item_stats=split.item_stats,
-                             n_items=split.n_items, meta=dict(split.meta))
+            empty = pd.DataFrame(
+                {
+                    "user_key": np.zeros(0, np.int32),
+                    "item_idx": np.zeros(0, np.int64),
+                    "status": np.zeros(0, np.int8),
+                    "score": np.zeros(0, np.int8),
+                    "updated_at": pd.Series([], dtype="datetime64[us, UTC]"),
+                }
+            )
+            data = TrainData(
+                interactions=empty,
+                items=split.items,
+                item_stats=split.item_stats,
+                n_items=split.n_items,
+                meta=dict(split.meta),
+            )
         return data
 
     for name in names:
         try:
             if name == "most_popular":
                 from animerec.models.popularity import MostPopular
+
                 out[name] = MostPopular().fit(train_data())
             elif name == "seasonal_popular":
                 from animerec.models.popularity import SeasonalPopular
+
                 out[name] = SeasonalPopular().fit(train_data())
             elif name == "itemknn":
                 from animerec.models.itemknn import ItemKNN
+
                 out[name] = ItemKNN.load(str(_need(art / "itemknn.npz", "train-baselines")))
             elif name == "ease":
                 from animerec.models.ease import EASE
+
                 out[name] = EASE.load(str(_need(art / "ease.npz", "train-baselines")))
             elif name == "two_tower":
                 from animerec.models.two_tower import TwoTowerRecommender
+
                 feats = features if features is not None else _load_features(cfg)
-                out[name] = TwoTowerRecommender.load(str(_need(art / "two_tower", "train-two-tower")), feats,
-                                                     device=device)
+                out[name] = TwoTowerRecommender.load(
+                    str(_need(art / "two_tower", "train-two-tower")), feats, device=device
+                )
             elif name == "content":
                 from animerec.candidates import ContentSimilarity
+
                 feats = features if features is not None else _load_features(cfg)
                 out[name] = ContentSimilarity(feats).fit(train_data())
             elif name == "franchise_next":
                 from animerec.candidates import FranchiseNext
+
                 fr = franchises if franchises is not None else _load_franchises(cfg)
                 if fr is None:
                     raise FileNotFoundError("franchises.parquet missing: run `animerec build-franchises`")
@@ -196,8 +238,11 @@ PROVENANCE_FILE = "provenance.json"
 FINGERPRINT_KEYS = ("mode", "cutoff", "seed", "cold_seasons", "n_items", "n_train_rows", "n_train_users")
 # artifacts each evaluable model loads from artifacts/ (models not listed are refitted from the split)
 MODEL_ARTIFACTS: dict[str, tuple[str, ...]] = {
-    "itemknn": ("itemknn",), "ease": ("ease",), "two_tower": ("two_tower", "item_features"),
-    "content": ("item_features",), "ranked": ("ranker", "item_features"),
+    "itemknn": ("itemknn",),
+    "ease": ("ease",),
+    "two_tower": ("two_tower", "item_features"),
+    "content": ("item_features",),
+    "ranked": ("ranker", "item_features"),
 }
 
 
@@ -221,8 +266,11 @@ def record_provenance(cfg: Config, names: Sequence[str], split) -> None:
     """Record that artifacts ``names`` were just trained on ``split`` (``artifacts/provenance.json``)."""
     path = cfg.path("artifacts") / PROVENANCE_FILE
     prov = _read_provenance(cfg)
-    entry = {**split_fingerprint(split), "split_dir": str(split.root),
-             "trained_at": pd.Timestamp.now(tz="UTC").isoformat()}
+    entry = {
+        **split_fingerprint(split),
+        "split_dir": str(split.root),
+        "trained_at": pd.Timestamp.now(tz="UTC").isoformat(),
+    }
     prov.update({name: entry for name in names})
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -249,18 +297,23 @@ def check_provenance(cfg: Config, artifact_names: Sequence[str], split) -> None:
                     f"{split.root} is a forced-cold split (cold_seasons={split.meta['cold_seasons']}) but artifact "
                     f"{name!r} has no provenance record, so it was presumably trained on the regular split "
                     "and has seen the cold items. Use `animerec evaluate --cold-seasons N`, which refits "
-                    "every model on the cold split.")
-            logger.warning("artifact %r has no provenance record; cannot verify it was trained on %s",
-                           name, split.root)
+                    "every model on the cold split."
+                )
+            logger.warning("artifact %r has no provenance record; cannot verify it was trained on %s", name, split.root)
             continue
         diff = {k: (entry.get(k), v) for k, v in want.items() if entry.get(k) != v}
         if diff:
             details = ", ".join(f"{k}: trained {a!r} vs split {b!r}" for k, (a, b) in diff.items())
-            hint = (" For cold-start evaluation use `animerec evaluate --cold-seasons N`, which refits the "
-                    "models on the cold split." if int(split.meta.get("cold_seasons") or 0) > 0 else
-                    " Retrain the artifact on this split (or evaluate the split it was trained on).")
-            raise ValueError(f"artifact {name!r} was trained on split {entry.get('split_dir')} which differs "
-                             f"from {split.root} ({details}).{hint}")
+            hint = (
+                " For cold-start evaluation use `animerec evaluate --cold-seasons N`, which refits the "
+                "models on the cold split."
+                if int(split.meta.get("cold_seasons") or 0) > 0
+                else " Retrain the artifact on this split (or evaluate the split it was trained on)."
+            )
+            raise ValueError(
+                f"artifact {name!r} was trained on split {entry.get('split_dir')} which differs "
+                f"from {split.root} ({details}).{hint}"
+            )
 
 
 def _artifacts_for(cfg: Config, names: Sequence[str]) -> list[str]:
@@ -285,16 +338,24 @@ def _need(path: Path, command: str) -> Path:
 # ---------------------------------------------------------------------------
 def run_inspect_raw(path: str | Path, n: int = 5) -> str:
     from animerec.data.ingest import inspect_raw
+
     return inspect_raw(path, n=n)
 
 
 def run_ingest(cfg: Config) -> dict:
     from animerec.data.ingest import ingest
+
     return ingest(cfg)
 
 
-def run_sweep_catalogue(cfg: Config, *, max_items: int | None = None, details: bool = True,
-                        ids_from_interactions: bool = False, refresh_older_than_days: float | None = None) -> dict:
+def run_sweep_catalogue(
+    cfg: Config,
+    *,
+    max_items: int | None = None,
+    details: bool = True,
+    ids_from_interactions: bool = False,
+    refresh_older_than_days: float | None = None,
+) -> dict:
     from animerec.data.catalogue import sweep_catalogue
     from animerec.mal_api import MalClient
 
@@ -305,14 +366,26 @@ def run_sweep_catalogue(cfg: Config, *, max_items: int | None = None, details: b
         path = cfg.path("processed") / "interactions.parquet"
         _need(path, "ingest")
         # most-listed first, so a partial sweep already covers most of the interactions
-        anime_ids = duckdb.sql(
-            "SELECT anime_id FROM read_parquet(?) GROUP BY anime_id ORDER BY count(*) DESC, anime_id",
-            params=[str(path)]).fetchnumpy()["anime_id"].astype(int).tolist()
+        anime_ids = (
+            duckdb.sql(
+                "SELECT anime_id FROM read_parquet(?) GROUP BY anime_id ORDER BY count(*) DESC, anime_id",
+                params=[str(path)],
+            )
+            .fetchnumpy()["anime_id"]
+            .astype(int)
+            .tolist()
+        )
         logger.info("sweeping %d anime ids from interactions.parquet", len(anime_ids))
     with MalClient.from_config(cfg) as client:
         max_age = None if refresh_older_than_days is None else float(refresh_older_than_days) * 86_400.0
-        return sweep_catalogue(client, cfg.path("processed"), anime_ids=anime_ids, max_items=max_items,
-                               details=details, max_age_seconds=max_age)
+        return sweep_catalogue(
+            client,
+            cfg.path("processed"),
+            anime_ids=anime_ids,
+            max_items=max_items,
+            details=details,
+            max_age_seconds=max_age,
+        )
 
 
 def run_build_franchises(cfg: Config) -> Path:
@@ -323,13 +396,15 @@ def run_build_franchises(cfg: Config) -> Path:
     franchises = build_franchises(relations, _load_anime(cfg))
     path = save_franchises(franchises, processed)
     sizes = franchises.groupby("franchise_id").size()
-    logger.info("franchises: %d anime in %d franchises (%d with >1 entry)", len(franchises), len(sizes),
-                int((sizes > 1).sum()))
+    logger.info(
+        "franchises: %d anime in %d franchises (%d with >1 entry)", len(franchises), len(sizes), int((sizes > 1).sum())
+    )
     return path
 
 
 def run_build_split(cfg: Config, cold_seasons: int = 0):
     from animerec.data.splits import build_split
+
     return build_split(cfg, cold_seasons=cold_seasons)
 
 
@@ -339,8 +414,13 @@ def run_embed_text(cfg: Config, device: str | None = None) -> Path:
     split = _load_split(cfg)
     tt = cfg.section("two_tower")
     path = cfg.path("artifacts") / "text_emb.npy"
-    emb = embed_synopses(split.items, _load_anime(cfg), tt.get("text_model", "sentence-transformers/all-MiniLM-L6-v2"),
-                         path, device=resolve_device(device or tt.get("device", "auto")))
+    emb = embed_synopses(
+        split.items,
+        _load_anime(cfg),
+        tt.get("text_model", "sentence-transformers/all-MiniLM-L6-v2"),
+        path,
+        device=resolve_device(device or tt.get("device", "auto")),
+    )
     if not path.exists():
         np.save(path, emb)
     logger.info("text embeddings: %s -> %s", emb.shape, path)
@@ -356,11 +436,13 @@ def _build_item_features(cfg: Config, split):
     if text_path.exists():
         text = np.load(text_path)
         if text.shape[0] != split.n_items:
-            logger.warning("text_emb.npy has %d rows for %d items; ignored (re-run embed-text)",
-                           text.shape[0], split.n_items)
+            logger.warning(
+                "text_emb.npy has %d rows for %d items; ignored (re-run embed-text)", text.shape[0], split.n_items
+            )
             text = None
-    text_dim = int(text.shape[1]) if text is not None else int(cfg.section("two_tower").get("text_dim",
-                                                                                            DEFAULT_TEXT_DIM))
+    text_dim = (
+        int(text.shape[1]) if text is not None else int(cfg.section("two_tower").get("text_dim", DEFAULT_TEXT_DIM))
+    )
     feats = build_item_features(split.items, _load_anime(cfg), split.item_stats, text=text, text_dim=text_dim)
     logger.info("item features for %d items (text: %s)", feats.n_items, text is not None)
     return feats
@@ -379,15 +461,21 @@ def run_build_features(cfg: Config) -> Path:
 
 def _fit_itemknn(cfg: Config, data):
     from animerec.models.itemknn import ItemKNN
+
     kcfg = cfg.section("itemknn")
     return ItemKNN(neighbours=kcfg.get("neighbours", 200), shrink=kcfg.get("shrink", 10.0)).fit(data)
 
 
 def _fit_ease(cfg: Config, data):
     from animerec.models.ease import EASE
+
     ecfg = cfg.section("ease")
-    return EASE(l2=ecfg.get("l2", 500.0), topk_prune=ecfg.get("topk_prune", 200),
-                max_items=ecfg.get("max_items", 25000), device=ecfg.get("device", "auto")).fit(data)
+    return EASE(
+        l2=ecfg.get("l2", 500.0),
+        topk_prune=ecfg.get("topk_prune", 200),
+        max_items=ecfg.get("max_items", 25000),
+        device=ecfg.get("device", "auto"),
+    ).fit(data)
 
 
 def run_train_baselines(cfg: Config) -> dict[str, Path]:
@@ -433,7 +521,7 @@ def two_tower_validation(cfg: Config, split) -> tuple[list, pd.DataFrame | None]
         return [], None
     targets = split.targets("ranker")
     val_targets = targets[targets["user_key"].isin(keys[held])].reset_index(drop=True)
-    return [h for h, v in zip(histories, held) if v], val_targets
+    return [h for h, v in zip(histories, held, strict=True) if v], val_targets
 
 
 def _fit_two_tower(cfg: Config, split, features, device: str | None = None, epochs: int | None = None):
@@ -489,9 +577,14 @@ def run_train_ranker(cfg: Config, device: str = "cpu") -> Path:
     return path
 
 
-def run_evaluate(cfg: Config, models: Sequence[str] | None = None, fold: str = "test",
-                 split_dir: str | Path | None = None, device: str = "cpu",
-                 ks: Sequence[int] | None = None) -> pd.DataFrame:
+def run_evaluate(
+    cfg: Config,
+    models: Sequence[str] | None = None,
+    fold: str = "test",
+    split_dir: str | Path | None = None,
+    device: str = "cpu",
+    ks: Sequence[int] | None = None,
+) -> pd.DataFrame:
     """Compare models on a split fold; writes ``artifacts/eval_report.json``. Returns the table."""
     from animerec.eval.harness import compare
 
@@ -503,13 +596,19 @@ def run_evaluate(cfg: Config, models: Sequence[str] | None = None, fold: str = "
     explicit = models is not None
     names = list(models) if explicit else list(ALL_MODELS)
     art = cfg.path("artifacts")
-    present = {"itemknn": art / "itemknn.npz", "ease": art / "ease.npz", "two_tower": art / "two_tower",
-               "ranker": art / "ranker", "item_features": art / "item_features.npz"}
+    present = {
+        "itemknn": art / "itemknn.npz",
+        "ease": art / "ease.npz",
+        "two_tower": art / "two_tower",
+        "ranker": art / "ranker",
+        "item_features": art / "item_features.npz",
+    }
     # only artifacts that will actually be loaded (missing ones are skipped or fail later)
     check_provenance(cfg, [a for a in _artifacts_for(cfg, names) if present[a].exists()], split)
     base_names = [n for n in names if n != "ranked"]
-    built = build_offline_models(cfg, split, base_names, device=device, features=features, franchises=franchises,
-                                 strict=explicit)
+    built = build_offline_models(
+        cfg, split, base_names, device=device, features=features, franchises=franchises, strict=explicit
+    )
     if "ranked" in names:
         ranked = _ranked_pipeline(cfg, split, features, franchises, device, strict=explicit)
         if ranked is not None:
@@ -517,26 +616,41 @@ def run_evaluate(cfg: Config, models: Sequence[str] | None = None, fold: str = "
     if not built:
         raise RuntimeError("no models to evaluate: train some first")
     ecfg = cfg.section("eval")
-    table = compare([built[n] for n in names if n in built], split, fold=fold,
-                    ks=list(ks) if ks else ecfg.get("ks", [20, 100, 300]),
-                    franchise_of=_franchise_of(split.items, franchises), niche_buckets=ecfg.get("niche_buckets", 3))
+    table = compare(
+        [built[n] for n in names if n in built],
+        split,
+        fold=fold,
+        ks=list(ks) if ks else ecfg.get("ks", [20, 100, 300]),
+        franchise_of=_franchise_of(split.items, franchises),
+        niche_buckets=ecfg.get("niche_buckets", 3),
+    )
     _write_report(cfg.path("artifacts") / "eval_report.json", table, fold=fold, split=split)
     return table
 
 
 def _write_report(path: Path, table: pd.DataFrame, **extra: Any) -> None:
     split = extra.pop("split")
-    report = {"fold": extra.pop("fold"), "split": str(split.root),
-              "created_at": pd.Timestamp.now(tz="UTC").isoformat(), **extra,
-              "results": json.loads(table.to_json(orient="index"))}
+    report = {
+        "fold": extra.pop("fold"),
+        "split": str(split.root),
+        "created_at": pd.Timestamp.now(tz="UTC").isoformat(),
+        **extra,
+        "results": json.loads(table.to_json(orient="index")),
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     logger.info("evaluation written to %s", path)
 
 
-def run_evaluate_cold(cfg: Config, cold_seasons: int = 4, models: Sequence[str] | None = None,
-                      fold: str = "test", ks: Sequence[int] | None = None, device: str = "cpu",
-                      split_dir: str | Path | None = None) -> tuple[pd.DataFrame, dict]:
+def run_evaluate_cold(
+    cfg: Config,
+    cold_seasons: int = 4,
+    models: Sequence[str] | None = None,
+    fold: str = "test",
+    ks: Sequence[int] | None = None,
+    device: str = "cpu",
+    split_dir: str | Path | None = None,
+) -> tuple[pd.DataFrame, dict]:
     """Cold-start evaluation on a ``cold_seasons`` split; writes ``artifacts/eval_report_cold{N}.json``.
 
     ``build_split(cold_seasons=N)`` removes every train row of the items that started in
@@ -586,19 +700,28 @@ def run_evaluate_cold(cfg: Config, cold_seasons: int = 4, models: Sequence[str] 
                 fitted[name] = _fit_two_tower(cfg, split, features, device=device)
             elif name == "ranked":
                 from animerec.ranker import RankedPipeline, train_ranker
+
                 srcs = {s: get(s) for s in cfg.section("candidates").get("sources", [])}
                 ranker = train_ranker(split, srcs, features, franchises, cfg)
                 per_source = int(cfg.section("candidates").get("per_source", 300))
                 fitted[name] = RankedPipeline.from_split(split, srcs, ranker, features, franchises, per_source)
-            else:   # popularity, content, franchise_next: cheap fits from train data
-                fitted.update(build_offline_models(cfg, split, [name], device=device, features=features,
-                                                   franchises=franchises))
+            else:  # popularity, content, franchise_next: cheap fits from train data
+                fitted.update(
+                    build_offline_models(cfg, split, [name], device=device, features=features, franchises=franchises)
+                )
         return fitted[name]
 
     built = [get(name) for name in names]
     ecfg = cfg.section("eval")
-    table = compare(built, split, fold=fold, ks=ks, item_subset=cold,
-                    franchise_of=_franchise_of(split.items, franchises), niche_buckets=ecfg.get("niche_buckets", 3))
+    table = compare(
+        built,
+        split,
+        fold=fold,
+        ks=ks,
+        item_subset=cold,
+        franchise_of=_franchise_of(split.items, franchises),
+        niche_buckets=ecfg.get("niche_buckets", 3),
+    )
     info = {"cold_seasons": n, "n_cold_items": int(cold.size), "n_cold_evaluable": n_eval, "ks": ks}
     _write_report(cfg.path("artifacts") / f"eval_report_cold{n}.json", table, fold=fold, split=split, **info)
     return table, info
@@ -607,9 +730,11 @@ def run_evaluate_cold(cfg: Config, cold_seasons: int = 4, models: Sequence[str] 
 def _check_cold_out_dir(cfg: Config, out_dir: Path, cold_seasons: int) -> None:
     """``evaluate --split DIR --cold-seasons N`` writes the cold split to DIR: never over another split."""
     if out_dir.resolve() == cfg.path("split").resolve():
-        raise ValueError(f"--split {out_dir} is the main split; with --cold-seasons it names where the cold "
-                         f"split is written, which would overwrite it. Omit --split (default "
-                         f"{cfg.path('split').parent / f'split_cold{cold_seasons}'}) or pick another directory.")
+        raise ValueError(
+            f"--split {out_dir} is the main split; with --cold-seasons it names where the cold "
+            f"split is written, which would overwrite it. Omit --split (default "
+            f"{cfg.path('split').parent / f'split_cold{cold_seasons}'}) or pick another directory."
+        )
     meta_path = out_dir / "meta.json"
     if meta_path.exists():
         try:
@@ -617,8 +742,10 @@ def _check_cold_out_dir(cfg: Config, out_dir: Path, cold_seasons: int) -> None:
         except (OSError, ValueError):
             existing = None
         if existing != cold_seasons:
-            raise ValueError(f"{out_dir} holds a split with cold_seasons={existing}; refusing to overwrite it "
-                             f"with a cold_seasons={cold_seasons} split. Pick another --split directory.")
+            raise ValueError(
+                f"{out_dir} holds a split with cold_seasons={existing}; refusing to overwrite it "
+                f"with a cold_seasons={cold_seasons} split. Pick another --split directory."
+            )
 
 
 def _ranked_pipeline(cfg: Config, split, features, franchises, device: str, strict: bool):
@@ -642,11 +769,13 @@ def _ranked_pipeline(cfg: Config, split, features, franchises, device: str, stri
 
 def run_recommend(cfg: Config, username: str, top_n: int | None = None, device: str = "cpu"):
     from animerec.serve import Pipeline
+
     return Pipeline.load(cfg, device=device).recommend_username(username, top_n=top_n)
 
 
 def run_auth(cfg: Config) -> Path:
     from animerec.auth import interactive_login
+
     return interactive_login(cfg)
 
 
@@ -655,13 +784,14 @@ def run_auth(cfg: Config) -> Path:
 # ---------------------------------------------------------------------------
 def to_toml(data: dict[str, Any]) -> str:
     """Serialize ``{section: {key: scalar | list of scalars}}`` as TOML (enough for config overrides)."""
+
     def value(v: Any) -> str:
         if isinstance(v, bool):
             return "true" if v else "false"
         if isinstance(v, (int, float)):
             return repr(v)
         if isinstance(v, str):
-            return json.dumps(v)          # a JSON string is a valid TOML basic string
+            return json.dumps(v)  # a JSON string is a valid TOML basic string
         if isinstance(v, (list, tuple)):
             return "[" + ", ".join(value(x) for x in v) + "]"
         raise TypeError(f"cannot write {type(v).__name__} to TOML")
@@ -708,8 +838,15 @@ def format_recommendations(rec, *, title: str | None = None) -> str:
 # ---------------------------------------------------------------------------
 # Demo
 # ---------------------------------------------------------------------------
-def run_demo(workdir: str | Path, *, n_users: int = 1500, n_anime: int = 300, seed: int = 0,
-             cold_seasons: int = DEMO_COLD_SEASONS, echo: Callable[[str], None] = print) -> dict:
+def run_demo(
+    workdir: str | Path,
+    *,
+    n_users: int = 1500,
+    n_anime: int = 300,
+    seed: int = 0,
+    cold_seasons: int = DEMO_COLD_SEASONS,
+    echo: Callable[[str], None] = print,
+) -> dict:
     """End-to-end run on synthetic data in ``workdir`` (CPU only, no network). Returns a summary.
 
     After the main evaluation, ``cold_seasons > 0`` adds a cold-start evaluation on a
@@ -759,9 +896,11 @@ def run_demo(workdir: str | Path, *, n_users: int = 1500, n_anime: int = 300, se
             echo(f"\nCold-start evaluation skipped: {exc}")
         timings["evaluate-cold"] = round(time.perf_counter() - t0, 2)
     if cold_table is not None:
-        echo(f"\nCold-start evaluation (test fold, split_cold{cold_seasons}: the {info['n_cold_items']} items that "
-             f"started in the {3 * cold_seasons} months before the cutoff have no train rows; "
-             f"{info['n_cold_evaluable']} evaluable, models refitted):")
+        echo(
+            f"\nCold-start evaluation (test fold, split_cold{cold_seasons}: the {info['n_cold_items']} items that "
+            f"started in the {3 * cold_seasons} months before the cutoff have no train rows; "
+            f"{info['n_cold_evaluable']} evaluable, models refitted):"
+        )
         echo(format_eval_table(cold_table))
 
     split = _load_split(cfg)
@@ -775,10 +914,11 @@ def run_demo(workdir: str | Path, *, n_users: int = 1500, n_anime: int = 300, se
     liked_titles = pipe.titles(history.item_idx[liked[history.score[liked] > 0]])
     echo(f"\nTest user {history.user_key}: {len(history)} list entries; top rated: {', '.join(liked_titles)}")
     echo(format_recommendations(rec, title="Recommendations:"))
-    echo(f"\nDemo finished in {time.perf_counter() - t_start:.1f}s. Run further commands on it with:\n"
-         f"  animerec --root {workdir} --config {config_path} <command>")
-    return {"workdir": str(workdir), "eval": table, "eval_cold": cold_table, "recommendations": rec,
-            "timings": timings}
+    echo(
+        f"\nDemo finished in {time.perf_counter() - t_start:.1f}s. Run further commands on it with:\n"
+        f"  animerec --root {workdir} --config {config_path} <command>"
+    )
+    return {"workdir": str(workdir), "eval": table, "eval_cold": cold_table, "recommendations": rec, "timings": timings}
 
 
 # ---------------------------------------------------------------------------
@@ -801,11 +941,18 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("sweep-catalogue", help="fetch the anime catalogue from the MAL API (resumable)")
     s.add_argument("--max-items", type=int, default=None)
     s.add_argument("--no-details", action="store_true", help="list fields only (no relations / MAL recs)")
-    s.add_argument("--ids-from-interactions", action="store_true",
-                   help="sweep the anime ids found in interactions.parquet (most listed first)")
-    s.add_argument("--refresh-older-than", type=float, default=None, metavar="DAYS",
-                   help="re-fetch cached details older than DAYS (shows not finished airing are always "
-                        "re-fetched after a day)")
+    s.add_argument(
+        "--ids-from-interactions",
+        action="store_true",
+        help="sweep the anime ids found in interactions.parquet (most listed first)",
+    )
+    s.add_argument(
+        "--refresh-older-than",
+        type=float,
+        default=None,
+        metavar="DAYS",
+        help="re-fetch cached details older than DAYS (shows not finished airing are always re-fetched after a day)",
+    )
 
     sub.add_parser("build-franchises", help="relations -> franchises.parquet")
 
@@ -828,14 +975,22 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("evaluate", help="compare models on a held-out fold")
     s.add_argument("--models", default=None, help=f"comma-separated subset of: {','.join(ALL_MODELS)}")
     s.add_argument("--fold", default="test", choices=["test", "ranker"])
-    s.add_argument("--split", default=None, help="split directory (default: [paths] split; must be the split the "
-                   "artifacts were trained on). With --cold-seasons N: where the cold split is written "
-                   "(default <split>/../split_cold{N}; never the main split)")
+    s.add_argument(
+        "--split",
+        default=None,
+        help="split directory (default: [paths] split; must be the split the "
+        "artifacts were trained on). With --cold-seasons N: where the cold split is written "
+        "(default <split>/../split_cold{N}; never the main split)",
+    )
     s.add_argument("--device", default="cpu")
     s.add_argument("--ks", default=None, help="comma-separated cutoffs (default: [eval] ks)")
-    s.add_argument("--cold-seasons", type=int, default=0,
-                   help="cold-start eval: build a split with the last N seasons forced cold, refit the models "
-                        "on it and score the cold items only")
+    s.add_argument(
+        "--cold-seasons",
+        type=int,
+        default=0,
+        help="cold-start eval: build a split with the last N seasons forced cold, refit the models "
+        "on it and score the cold items only",
+    )
 
     s = sub.add_parser("recommend", help="recommend for a MAL username (public list)")
     s.add_argument("username", help="MAL username, or @me after `animerec auth`")
@@ -850,15 +1005,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--n-users", type=int, default=1500)
     s.add_argument("--n-anime", type=int, default=300)
     s.add_argument("--seed", type=int, default=0)
-    s.add_argument("--cold-seasons", type=int, default=DEMO_COLD_SEASONS,
-                   help="seasons forced cold for the cold-start evaluation (0 skips it)")
+    s.add_argument(
+        "--cold-seasons",
+        type=int,
+        default=DEMO_COLD_SEASONS,
+        help="seasons forced cold for the cold-start evaluation (0 skips it)",
+    )
     return p
 
 
 def _setup_logging(verbose: bool, quiet: bool) -> None:
     level = logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO
-    logging.basicConfig(level=level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -881,9 +1039,9 @@ def _dispatch(args: argparse.Namespace) -> int:
         workdir = args.workdir
         if workdir is None:
             import tempfile
+
             workdir = tempfile.mkdtemp(prefix="animerec-demo-")
-        run_demo(workdir, n_users=args.n_users, n_anime=args.n_anime, seed=args.seed,
-                 cold_seasons=args.cold_seasons)
+        run_demo(workdir, n_users=args.n_users, n_anime=args.n_anime, seed=args.seed, cold_seasons=args.cold_seasons)
         return 0
     if cmd == "inspect-raw":
         print(run_inspect_raw(args.path, n=args.n))
@@ -893,10 +1051,19 @@ def _dispatch(args: argparse.Namespace) -> int:
     if cmd == "ingest":
         print(json.dumps(run_ingest(cfg), indent=2, default=str))
     elif cmd == "sweep-catalogue":
-        print(json.dumps(run_sweep_catalogue(cfg, max_items=args.max_items, details=not args.no_details,
-                                             ids_from_interactions=args.ids_from_interactions,
-                                             refresh_older_than_days=args.refresh_older_than),
-                         indent=2, default=str))
+        print(
+            json.dumps(
+                run_sweep_catalogue(
+                    cfg,
+                    max_items=args.max_items,
+                    details=not args.no_details,
+                    ids_from_interactions=args.ids_from_interactions,
+                    refresh_older_than_days=args.refresh_older_than,
+                ),
+                indent=2,
+                default=str,
+            )
+        )
     elif cmd == "build-franchises":
         print(f"wrote {run_build_franchises(cfg)}")
     elif cmd == "build-split":
@@ -917,13 +1084,21 @@ def _dispatch(args: argparse.Namespace) -> int:
         models = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
         ks = [int(k) for k in args.ks.split(",") if k.strip()] if args.ks else None
         if args.cold_seasons > 0:
-            table, info = run_evaluate_cold(cfg, cold_seasons=args.cold_seasons, models=models, fold=args.fold,
-                                            ks=ks, device=args.device, split_dir=args.split)
-            print(f"cold-start: {info['n_cold_evaluable']} evaluable cold items "
-                  f"(last {args.cold_seasons} seasons before the cutoff)")
+            table, info = run_evaluate_cold(
+                cfg,
+                cold_seasons=args.cold_seasons,
+                models=models,
+                fold=args.fold,
+                ks=ks,
+                device=args.device,
+                split_dir=args.split,
+            )
+            print(
+                f"cold-start: {info['n_cold_evaluable']} evaluable cold items "
+                f"(last {args.cold_seasons} seasons before the cutoff)"
+            )
         else:
-            table = run_evaluate(cfg, models=models, fold=args.fold, split_dir=args.split, device=args.device,
-                                 ks=ks)
+            table = run_evaluate(cfg, models=models, fold=args.fold, split_dir=args.split, device=args.device, ks=ks)
         print(format_eval_table(table))
     elif cmd == "recommend":
         from animerec.mal_api import MalApiError

@@ -1,9 +1,11 @@
 """MalClient and OAuth helpers against httpx.MockTransport (no network, no real sleeping)."""
+
 from __future__ import annotations
 
 import json
 import logging
 from collections.abc import Callable
+from datetime import UTC
 
 import httpx
 import pandas as pd
@@ -12,8 +14,7 @@ import pytest
 from animerec import auth
 from animerec.config import load_config
 from animerec.data.schema import Status
-from animerec.mal_api import (AnimeNotFound, MalApiError, MalClient, PrivateList, Throttled,
-                              UserNotFound)
+from animerec.mal_api import AnimeNotFound, MalApiError, MalClient, PrivateList, Throttled, UserNotFound
 
 CID = "secret-client-id-1234"
 TOKEN = "secret-bearer-token-5678"
@@ -32,8 +33,9 @@ class FakeSleep:
         return [s for s in self.calls if s > 1.0]
 
 
-def make_client(handler: Callable[[httpx.Request], httpx.Response], *, sleep=None,
-                **kw) -> tuple[MalClient, list[httpx.Request], FakeSleep]:
+def make_client(
+    handler: Callable[[httpx.Request], httpx.Response], *, sleep=None, **kw
+) -> tuple[MalClient, list[httpx.Request], FakeSleep]:
     seen: list[httpx.Request] = []
 
     def wrapped(request: httpx.Request) -> httpx.Response:
@@ -48,14 +50,20 @@ def make_client(handler: Callable[[httpx.Request], httpx.Response], *, sleep=Non
     return client, seen, sleep
 
 
-def list_entry(anime_id: int, status: str = "completed", score: int = 8,
-               updated: str | None = "2024-03-01T12:00:00+09:00") -> dict:
+def list_entry(
+    anime_id: int, status: str = "completed", score: int = 8, updated: str | None = "2024-03-01T12:00:00+09:00"
+) -> dict:
     ls = {"status": status, "score": score, "num_episodes_watched": 12, "is_rewatching": False}
     if updated is not None:
         ls["updated_at"] = updated
-    return {"node": {"id": anime_id, "title": f"Anime {anime_id}",
-                     "main_picture": {"medium": "https://cdn.myanimelist.net/x.jpg"}},
-            "list_status": ls}
+    return {
+        "node": {
+            "id": anime_id,
+            "title": f"Anime {anime_id}",
+            "main_picture": {"medium": "https://cdn.myanimelist.net/x.jpg"},
+        },
+        "list_status": ls,
+    }
 
 
 ANIME_1 = {"id": 1, "title": "Cowboy Bebop"}
@@ -108,8 +116,7 @@ def test_me_token_provider_is_lazy_and_required():
         calls.append(1)
         return TOKEN
 
-    client, _, _ = make_client(lambda r: httpx.Response(200, json={"data": [], "paging": {}}),
-                               token_provider=provider)
+    client, _, _ = make_client(lambda r: httpx.Response(200, json={"data": [], "paging": {}}), token_provider=provider)
     assert calls == []
     client.get_user_animelist("@me")
     client.get_user_animelist("@me")
@@ -203,8 +210,9 @@ def test_retry_after_header_and_transport_errors():
 
 
 def test_throttled_after_max_retries_with_capped_backoff():
-    client, seen, sleep = make_client(lambda r: httpx.Response(429), max_retries=3,
-                                      backoff_seconds=30.0, cooldown_seconds=100.0)
+    client, seen, sleep = make_client(
+        lambda r: httpx.Response(429), max_retries=3, backoff_seconds=30.0, cooldown_seconds=100.0
+    )
     with pytest.raises(Throttled):
         client.get_anime(1)
     assert len(seen) == 4
@@ -213,8 +221,7 @@ def test_throttled_after_max_retries_with_capped_backoff():
 
 
 def test_rate_limit_interval_between_requests():
-    client, _, sleep = make_client(lambda r: httpx.Response(200, json=ANIME_1),
-                                   requests_per_second=0.5)
+    client, _, sleep = make_client(lambda r: httpx.Response(200, json=ANIME_1), requests_per_second=0.5)
     client.get_anime(1, use_cache=False)
     assert sleep.calls == []
     client.get_anime(1, use_cache=False)
@@ -257,9 +264,9 @@ def test_get_anime_sqlite_cache(tmp_path):
 def _age_cache(path, key_like: str, days: float) -> None:
     """Backdate cache entries (fetched_at) to simulate an old sweep."""
     import sqlite3
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    old = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    old = (datetime.now(UTC) - timedelta(days=days)).isoformat()
     with sqlite3.connect(path) as conn:
         conn.execute("UPDATE cache SET fetched_at = ? WHERE key LIKE ?", (old, key_like))
 
@@ -276,14 +283,14 @@ def test_get_anime_cache_refreshes_unfinished_and_old_entries(tmp_path):
     client, seen, _ = make_client(handler, cache_path=cache)
     assert client.get_anime(1)["status"] == "not_yet_aired"
     state.update(status="finished_airing", num_list_users=99999)
-    assert client.get_anime(1)["status"] == "not_yet_aired" and len(seen) == 1   # fresh: cache hit
+    assert client.get_anime(1)["status"] == "not_yet_aired" and len(seen) == 1  # fresh: cache hit
     _age_cache(cache, "anime/1?%", days=2)
-    got = client.get_anime(1)                                                   # stale unfinished: refetch
+    got = client.get_anime(1)  # stale unfinished: refetch
     assert got["status"] == "finished_airing" and got["num_list_users"] == 99999 and len(seen) == 2
     _age_cache(cache, "anime/1?%", days=30)
-    client.get_anime(1)                                                         # finished: kept
+    client.get_anime(1)  # finished: kept
     assert len(seen) == 2
-    client.get_anime(1, max_age=7 * 86400)                                      # explicit max age
+    client.get_anime(1, max_age=7 * 86400)  # explicit max age
     assert len(seen) == 3
     client.close()
 
@@ -304,8 +311,9 @@ def test_anime_tombstone_only_expires_with_max_age(tmp_path):
 
 
 def test_anime_404_is_cached_tombstone(tmp_path):
-    client, seen, _ = make_client(lambda r: httpx.Response(404, json={"error": "not_found"}),
-                                  cache_path=tmp_path / "c.sqlite")
+    client, seen, _ = make_client(
+        lambda r: httpx.Response(404, json={"error": "not_found"}), cache_path=tmp_path / "c.sqlite"
+    )
     for _ in range(2):
         with pytest.raises(AnimeNotFound):
             client.get_anime(99999)
@@ -316,12 +324,14 @@ def test_anime_404_is_cached_tombstone(tmp_path):
 def test_user_lists_are_never_cached(tmp_path):
     cache = tmp_path / "c.sqlite"
     client, seen, _ = make_client(
-        lambda r: httpx.Response(200, json={"data": [list_entry(1)], "paging": {}}), cache_path=cache)
+        lambda r: httpx.Response(200, json={"data": [list_entry(1)], "paging": {}}), cache_path=cache
+    )
     client.get_user_animelist("u")
     client.get_user_animelist("u")
     assert len(seen) == 2
     client.close()
     import sqlite3
+
     with sqlite3.connect(cache) as conn:
         assert conn.execute("SELECT COUNT(*) FROM cache").fetchone()[0] == 0
 
@@ -332,12 +342,13 @@ def _ranking_handler(total: int):
         q = req.url.params
         offset, limit = int(q["offset"]), int(q["limit"])
         ids = list(range(offset + 1, min(offset + limit, total) + 1))
-        body = {"data": [{"node": {"id": i, "title": f"A{i}"}, "ranking": {"rank": i}} for i in ids],
-                "paging": {}}
+        body = {"data": [{"node": {"id": i, "title": f"A{i}"}, "ranking": {"rank": i}} for i in ids], "paging": {}}
         if offset + limit < total:
-            body["paging"]["next"] = (f"https://api.myanimelist.net/v2{req.url.path[3:]}"
-                                      f"?offset={offset + limit}&limit={limit}")
+            body["paging"]["next"] = (
+                f"https://api.myanimelist.net/v2{req.url.path[3:]}?offset={offset + limit}&limit={limit}"
+            )
         return httpx.Response(200, json=body)
+
     return handler
 
 
@@ -368,8 +379,9 @@ def test_paging_next_host_is_never_followed():
     def handler(req: httpx.Request) -> httpx.Response:
         assert req.url.host == "api.myanimelist.net"
         if int(req.url.params["offset"]) == 0:
-            return httpx.Response(200, json={"data": [list_entry(1)],
-                                             "paging": {"next": "https://evil.example/x?offset=1000"}})
+            return httpx.Response(
+                200, json={"data": [list_entry(1)], "paging": {"next": "https://evil.example/x?offset=1000"}}
+            )
         return httpx.Response(200, json={"data": [list_entry(2)], "paging": {}})
 
     client, seen, _ = make_client(handler)
@@ -380,10 +392,13 @@ def test_paging_next_host_is_never_followed():
 # --------------------------------------------------------------------- secrets
 def test_client_id_never_in_logs_or_errors(caplog):
     caplog.set_level(logging.DEBUG)
-    bodies = iter([
-        httpx.Response(429), httpx.Response(503),                      # retried, logged
-        httpx.Response(400, text=f"bad client {CID} token {TOKEN}"),   # error echoing secrets
-    ])
+    bodies = iter(
+        [
+            httpx.Response(429),
+            httpx.Response(503),  # retried, logged
+            httpx.Response(400, text=f"bad client {CID} token {TOKEN}"),  # error echoing secrets
+        ]
+    )
     client, _, _ = make_client(lambda r: next(bodies), access_token=TOKEN)
     with pytest.raises(MalApiError) as info:
         client.get_anime(1)
@@ -401,8 +416,9 @@ def test_client_id_never_in_logs_or_errors(caplog):
 def test_from_config(tmp_path, monkeypatch):
     monkeypatch.setenv("MAL_CLIENT_ID", CID)
     cfg = load_config({"mal_api": {"requests_per_second": 2.0, "max_retries": 1}}, root=tmp_path)
-    client = MalClient.from_config(cfg, transport=httpx.MockTransport(
-        lambda r: httpx.Response(200, json=ANIME_1)), sleep=FakeSleep())
+    client = MalClient.from_config(
+        cfg, transport=httpx.MockTransport(lambda r: httpx.Response(200, json=ANIME_1)), sleep=FakeSleep()
+    )
     assert client.max_retries == 1
     client.get_anime(1)
     assert (tmp_path / "data" / "cache" / "mal_api.sqlite").exists()
@@ -423,8 +439,13 @@ def test_authorize_url_uses_plain_pkce():
 def test_exchange_code_and_parse_code():
     def handler(req: httpx.Request) -> httpx.Response:
         form = dict(httpx.QueryParams(req.content.decode()))
-        assert form == {"client_id": "cid", "client_secret": "sec", "grant_type": "authorization_code",
-                        "code": "abc", "code_verifier": "v" * 50}
+        assert form == {
+            "client_id": "cid",
+            "client_secret": "sec",
+            "grant_type": "authorization_code",
+            "code": "abc",
+            "code_verifier": "v" * 50,
+        }
         return httpx.Response(200, json={"access_token": "a", "refresh_token": "r", "expires_in": 3600})
 
     tok = auth.exchange_code("cid", "sec", "abc", "v" * 50, transport=httpx.MockTransport(handler))
@@ -452,8 +473,7 @@ def test_load_token_refreshes_when_expired(tmp_path, monkeypatch):
     def handler(req: httpx.Request) -> httpx.Response:
         form = dict(httpx.QueryParams(req.content.decode()))
         assert form["grant_type"] == "refresh_token" and form["refresh_token"] == "r1"
-        return httpx.Response(200, json={"access_token": "new", "refresh_token": "r2",
-                                         "expires_in": 3600})
+        return httpx.Response(200, json={"access_token": "new", "refresh_token": "r2", "expires_in": 3600})
 
     assert auth.load_token(cfg, transport=httpx.MockTransport(handler)) == "new"
     saved = json.loads(auth.token_path(cfg).read_text())

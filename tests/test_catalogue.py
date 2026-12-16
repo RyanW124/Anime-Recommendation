@@ -1,4 +1,5 @@
 """Catalogue mapping and the resumable sweep, against realistic MAL API v2 JSON."""
+
 from __future__ import annotations
 
 import copy
@@ -9,19 +10,32 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-from animerec.data.catalogue import (DETAIL_FIELDS, LIST_FIELDS, SWEEP_STATE_FILE, anime_row_from_api,
-                                     arrow_schema, load_catalogue, mal_recs_from_api,
-                                     relations_from_api, sweep_catalogue)
+from animerec.data.catalogue import (
+    DETAIL_FIELDS,
+    LIST_FIELDS,
+    SWEEP_STATE_FILE,
+    anime_row_from_api,
+    arrow_schema,
+    load_catalogue,
+    mal_recs_from_api,
+    relations_from_api,
+    sweep_catalogue,
+)
 from animerec.data.schema import ANIME_COLS, MAL_REC_COLS, RELATION_COLS
 from animerec.mal_api import MalClient, Throttled
 
 FMA_B = {
     "id": 5114,
     "title": "Fullmetal Alchemist: Brotherhood",
-    "main_picture": {"medium": "https://cdn.myanimelist.net/images/anime/1208/94745.jpg",
-                     "large": "https://cdn.myanimelist.net/images/anime/1208/94745l.jpg"},
-    "alternative_titles": {"synonyms": ["Hagane no Renkinjutsushi: Fullmetal Alchemist"],
-                           "en": "Fullmetal Alchemist: Brotherhood", "ja": "鋼の錬金術師 FULLMETAL ALCHEMIST"},
+    "main_picture": {
+        "medium": "https://cdn.myanimelist.net/images/anime/1208/94745.jpg",
+        "large": "https://cdn.myanimelist.net/images/anime/1208/94745l.jpg",
+    },
+    "alternative_titles": {
+        "synonyms": ["Hagane no Renkinjutsushi: Fullmetal Alchemist"],
+        "en": "Fullmetal Alchemist: Brotherhood",
+        "ja": "鋼の錬金術師 FULLMETAL ALCHEMIST",
+    },
     "start_date": "2009-04-05",
     "end_date": "2010-07-04",
     "synopsis": "After a horrific alchemy experiment goes wrong in the Elric household...",
@@ -31,9 +45,14 @@ FMA_B = {
     "num_list_users": 3500000,
     "num_scoring_users": 2200000,
     "nsfw": "white",
-    "genres": [{"id": 1, "name": "Action"}, {"id": 2, "name": "Adventure"},
-               {"id": 8, "name": "Drama"}, {"id": 10, "name": "Fantasy"},
-               {"id": 38, "name": "Military"}, {"id": 27, "name": "Shounen"}],
+    "genres": [
+        {"id": 1, "name": "Action"},
+        {"id": 2, "name": "Adventure"},
+        {"id": 8, "name": "Drama"},
+        {"id": 10, "name": "Fantasy"},
+        {"id": 38, "name": "Military"},
+        {"id": 27, "name": "Shounen"},
+    ],
     "created_at": "2008-11-24T07:37:31+00:00",
     "updated_at": "2024-01-01T00:00:00+00:00",
     "media_type": "tv",
@@ -46,22 +65,41 @@ FMA_B = {
     "rating": "r",
     "studios": [{"id": 4, "name": "Bones"}],
     "related_anime": [
-        {"node": {"id": 121, "title": "Fullmetal Alchemist"},
-         "relation_type": "alternative_version", "relation_type_formatted": "Alternative version"},
-        {"node": {"id": 6421, "title": "Fullmetal Alchemist: Brotherhood Specials"},
-         "relation_type": "side_story", "relation_type_formatted": "Side story"},
-        {"node": {"id": 9135, "title": "Fullmetal Alchemist: The Sacred Star of Milos"},
-         "relation_type": "side_story", "relation_type_formatted": "Side story"},
-        {"node": {"id": 5114, "title": "self link (bad data)"},
-         "relation_type": "other", "relation_type_formatted": "Other"},
+        {
+            "node": {"id": 121, "title": "Fullmetal Alchemist"},
+            "relation_type": "alternative_version",
+            "relation_type_formatted": "Alternative version",
+        },
+        {
+            "node": {"id": 6421, "title": "Fullmetal Alchemist: Brotherhood Specials"},
+            "relation_type": "side_story",
+            "relation_type_formatted": "Side story",
+        },
+        {
+            "node": {"id": 9135, "title": "Fullmetal Alchemist: The Sacred Star of Milos"},
+            "relation_type": "side_story",
+            "relation_type_formatted": "Side story",
+        },
+        {
+            "node": {"id": 5114, "title": "self link (bad data)"},
+            "relation_type": "other",
+            "relation_type_formatted": "Other",
+        },
     ],
     "recommendations": [
         {"node": {"id": 1535, "title": "Death Note"}, "num_recommendations": 120},
         {"node": {"id": 11061, "title": "Hunter x Hunter (2011)"}, "num_recommendations": 95},
     ],
-    "statistics": {"status": {"watching": "160000", "completed": "2900000", "on_hold": "60000",
-                              "dropped": "40000", "plan_to_watch": "340000"},
-                   "num_list_users": 3500000},
+    "statistics": {
+        "status": {
+            "watching": "160000",
+            "completed": "2900000",
+            "on_hold": "60000",
+            "dropped": "40000",
+            "plan_to_watch": "340000",
+        },
+        "num_list_users": 3500000,
+    },
 }
 
 # A sparse entry as MAL returns it for an announced show: many fields absent.
@@ -85,16 +123,21 @@ UPCOMING = {
     "studios": [],
     "related_anime": [],
     "recommendations": [],
-    "statistics": {"status": {"watching": "0", "completed": "0", "on_hold": "0", "dropped": "0",
-                              "plan_to_watch": "1500"}, "num_list_users": 1500},
+    "statistics": {
+        "status": {"watching": "0", "completed": "0", "on_hold": "0", "dropped": "0", "plan_to_watch": "1500"},
+        "num_list_users": 1500,
+    },
 }
 
 
 def _detail(anime_id: int, sequel_of: int | None = None) -> dict:
     node = copy.deepcopy(FMA_B)
     node.update(id=anime_id, title=f"Show {anime_id}", popularity=anime_id)
-    node["related_anime"] = ([{"node": {"id": sequel_of, "title": "x"}, "relation_type": "prequel",
-                               "relation_type_formatted": "Prequel"}] if sequel_of else [])
+    node["related_anime"] = (
+        [{"node": {"id": sequel_of, "title": "x"}, "relation_type": "prequel", "relation_type_formatted": "Prequel"}]
+        if sequel_of
+        else []
+    )
     node["recommendations"] = [{"node": {"id": anime_id + 1, "title": "y"}, "num_recommendations": 3}]
     return node
 
@@ -119,12 +162,19 @@ class FakeMal:
             self.ranking_calls += 1
             q = req.url.params
             offset, limit = int(q["offset"]), int(q["limit"])
-            ids = self.order[offset:offset + limit]
-            body = {"data": [{"node": _list_node(self.details[i]), "ranking": {"rank": offset + k + 1}}
-                             for k, i in enumerate(ids)], "paging": {}}
+            ids = self.order[offset : offset + limit]
+            body = {
+                "data": [
+                    {"node": _list_node(self.details[i]), "ranking": {"rank": offset + k + 1}}
+                    for k, i in enumerate(ids)
+                ],
+                "paging": {},
+            }
             if offset + limit < len(self.order):
-                body["paging"]["next"] = (f"https://api.myanimelist.net/v2/anime/ranking?offset="
-                                          f"{offset + limit}&limit={limit}&ranking_type=bypopularity")
+                body["paging"]["next"] = (
+                    f"https://api.myanimelist.net/v2/anime/ranking?offset="
+                    f"{offset + limit}&limit={limit}&ranking_type=bypopularity"
+                )
             return httpx.Response(200, json=body)
         anime_id = int(path.rsplit("/", 1)[1])
         if self.fail_after is not None and len(self.detail_calls) >= self.fail_after:
@@ -136,8 +186,14 @@ class FakeMal:
 
 
 def _client(fake: FakeMal, cache) -> MalClient:
-    return MalClient("cid", transport=httpx.MockTransport(fake), sleep=lambda s: None,
-                     requests_per_second=1e9, max_retries=1, cache_path=cache)
+    return MalClient(
+        "cid",
+        transport=httpx.MockTransport(fake),
+        sleep=lambda s: None,
+        requests_per_second=1e9,
+        max_retries=1,
+        cache_path=cache,
+    )
 
 
 # ------------------------------------------------------------------- mapping
@@ -168,14 +224,17 @@ def test_anime_row_from_api_sparse():
 
 
 def test_relations_and_recs():
-    assert relations_from_api(FMA_B) == [(5114, 121, "alternative_version"),
-                                         (5114, 6421, "side_story"), (5114, 9135, "side_story")]
+    assert relations_from_api(FMA_B) == [
+        (5114, 121, "alternative_version"),
+        (5114, 6421, "side_story"),
+        (5114, 9135, "side_story"),
+    ]
     assert mal_recs_from_api(FMA_B) == [(5114, 1535, 120), (5114, 11061, 95)]
     assert relations_from_api(UPCOMING) == [] and mal_recs_from_api({"id": 1}) == []
 
 
 def test_field_lists():
-    assert DETAIL_FIELDS[:len(LIST_FIELDS)] == LIST_FIELDS
+    assert DETAIL_FIELDS[: len(LIST_FIELDS)] == LIST_FIELDS
     for f in ("related_anime", "recommendations", "statistics"):
         assert f in DETAIL_FIELDS and f not in LIST_FIELDS
     for f in ("genres", "studios", "synopsis", "start_season", "media_type", "nsfw", "num_list_users"):
@@ -210,7 +269,7 @@ def test_sweep_resumes_and_flushes_partial_output(tmp_path):
     details = {i: _detail(i) for i in range(1, 8)}
     out, cache = tmp_path / "processed", tmp_path / "cache.sqlite"
 
-    fake = FakeMal(details, fail_after=5)          # the API starts throttling after 5 detail calls
+    fake = FakeMal(details, fail_after=5)  # the API starts throttling after 5 detail calls
     with _client(fake, cache) as client, pytest.raises(Throttled):
         sweep_catalogue(client, out, progress=False, flush_every=2)
     partial = pd.read_parquet(out / "anime.parquet")
@@ -220,8 +279,8 @@ def test_sweep_resumes_and_flushes_partial_output(tmp_path):
     fake2 = FakeMal(details)
     with _client(fake2, cache) as client:
         res = sweep_catalogue(client, out, progress=False, flush_every=2)
-    assert fake2.ranking_calls == 0                 # id list came from the checkpoint
-    assert fake2.detail_calls == [6, 7]             # everything else came from the cache
+    assert fake2.ranking_calls == 0  # id list came from the checkpoint
+    assert fake2.detail_calls == [6, 7]  # everything else came from the cache
     assert res["n_anime"] == 7 and res["n_cache_hits"] == 5 and res["n_requests"] == 2
     assert pd.read_parquet(out / "anime.parquet")["anime_id"].tolist() == list(range(1, 8))
     assert not (out / SWEEP_STATE_FILE).exists()
@@ -240,7 +299,7 @@ def test_periodic_flush_is_readable_mid_sweep(tmp_path):
 
     with _client(Spy(details), None) as client:
         sweep_catalogue(client, out, anime_ids=[1, 2, 3, 4, 5], progress=False, flush_every=2)
-    assert snapshots == [2, 2, 4]   # flushed after items 2 and 4, before the final write
+    assert snapshots == [2, 2, 4]  # flushed after items 2 and 4, before the final write
 
 
 def test_sweep_explicit_ids_dedup_missing_and_max_items(tmp_path):

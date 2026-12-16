@@ -1,4 +1,5 @@
 """Evaluation harness on a hand-built split stand-in (independent of data.splits)."""
+
 import math
 from dataclasses import dataclass, field
 
@@ -63,24 +64,28 @@ class FixedScores:
 
 @pytest.fixture()
 def split():
-    items = pd.DataFrame({
-        "item_idx": np.arange(N_ITEMS),
-        "aired_before_cutoff": [True, True, True, True, True, False],   # item 5 not aired
-        "recommendable": [True, True, True, True, False, True],         # item 4 is e.g. a music video
-    })
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(N_ITEMS),
+            "aired_before_cutoff": [True, True, True, True, True, False],  # item 5 not aired
+            "recommendable": [True, True, True, True, False, True],  # item 4 is e.g. a music video
+        }
+    )
     stats = pd.DataFrame({"item_idx": np.arange(N_ITEMS), "log_pop": LOG_POP})
     hist = [
         UserHistory([0], [2], [8], user_key=10),
         UserHistory([1], [2], [7], user_key=20),
-        UserHistory([2], [2], [9], user_key=30),     # no targets -> must not be scored
+        UserHistory([2], [2], [9], user_key=30),  # no targets -> must not be scored
     ]
-    tgt = pd.DataFrame({
-        "user_key": [10, 10, 10, 20, 20],
-        "item_idx": [2, 3, 5, 0, 4],
-        "status": [2, 2, 2, 2, 2],
-        "score": [10, 0, 9, 8, 9],
-        "grade": [3, 1, 3, 2, 3],
-    })
+    tgt = pd.DataFrame(
+        {
+            "user_key": [10, 10, 10, 20, 20],
+            "item_idx": [2, 3, 5, 0, 4],
+            "status": [2, 2, 2, 2, 2],
+            "score": [10, 0, 9, 8, 9],
+            "grade": [3, 1, 3, 2, 3],
+        }
+    )
     return StubSplit(items, stats, hist, tgt)
 
 
@@ -98,7 +103,7 @@ def test_evaluate_hand_computed(split):
     ndcg2_u10 = (7 / math.log2(3)) / (7 + 1 / math.log2(3))
     assert res["ndcg@2"] == pytest.approx((ndcg2_u10 + 1.0) / 2)
     # coverage over the 4 evaluable items
-    assert res["coverage@1"] == pytest.approx(2 / 4)         # {1, 0}
+    assert res["coverage@1"] == pytest.approx(2 / 4)  # {1, 0}
     assert res["coverage@3"] == pytest.approx(4 / 4)
     assert res["pop@1"] == pytest.approx((LOG_POP[1] + LOG_POP[0]) / 2)
     # niche buckets: user 20's history (item 1, log_pop 1) is more niche than user 10's (item 0, 3)

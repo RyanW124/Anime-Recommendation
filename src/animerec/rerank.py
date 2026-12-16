@@ -25,12 +25,14 @@ source columns). The rules, applied in this order:
 Every step is vectorised over the item table; the per-request cost is a few
 array passes over ~20k items plus MMR over the candidate pool.
 """
+
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, fields, replace
-from typing import Any, Mapping
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -52,17 +54,17 @@ class RerankConfig:
     """Re-ranking rules; mirrors the ``[rerank]`` config section."""
 
     top_n: int = 20
-    mmr_lambda: float = 0.8           # 1.0 = pure relevance, 0.0 = pure diversity
+    mmr_lambda: float = 0.8  # 1.0 = pure relevance, 0.0 = pure diversity
     one_per_franchise: bool = True
     exclude_nsfw: bool = True
     exclude_unaired: bool = True
     ptw_shelf_size: int = 10
-    exclude_minor: bool = True        # drop recaps, short specials and very short entries
+    exclude_minor: bool = True  # drop recaps, short specials and very short entries
     minor_special_minutes: float = 60.0
-    min_total_minutes: float = 0.0        # 0 disables; short films (e.g. Tsumiki no Ie) are often worth recommending
+    min_total_minutes: float = 0.0  # 0 disables; short films (e.g. Tsumiki no Ie) are often worth recommending
 
     @classmethod
-    def from_config(cls, cfg: Mapping[str, Any], **overrides: Any) -> "RerankConfig":
+    def from_config(cls, cfg: Mapping[str, Any], **overrides: Any) -> RerankConfig:
         """Build from a full config (uses its ``rerank`` section) or from the section itself."""
         section = cfg.get("rerank", cfg) if isinstance(cfg, Mapping) else {}
         known = {f.name for f in fields(cls)}
@@ -70,7 +72,7 @@ class RerankConfig:
         values.update({k: v for k, v in overrides.items() if v is not None})
         return cls(**values)
 
-    def with_top_n(self, top_n: int | None) -> "RerankConfig":
+    def with_top_n(self, top_n: int | None) -> RerankConfig:
         return self if top_n is None else replace(self, top_n=int(top_n))
 
 
@@ -85,26 +87,25 @@ class ItemLookup:
     """
 
     n_items: int
-    anime_id: np.ndarray          # int64 [n_items], -1 for gaps in the index
-    recommendable: np.ndarray     # bool  [n_items], media type may be recommended
-    nsfw: np.ndarray              # bool  [n_items]
-    unaired: np.ndarray           # bool  [n_items]
-    franchise: np.ndarray         # int64 [n_items], dense code; singletons get their own code
-    order: np.ndarray             # int64 [n_items], watch order within the franchise (0 = first)
-    has_franchise: np.ndarray     # bool  [n_items], item belongs to a multi-entry franchise
-    recap: np.ndarray             # bool  [n_items], recap / summary entry
-    total_minutes: np.ndarray     # float [n_items], episodes x episode length; NaN if unknown
-    media: np.ndarray             # object [n_items], lower-case media type ("" if unknown)
-    edge_item: np.ndarray         # int64 [n_edges]  item that has a direct prequel ...
-    edge_prequel: np.ndarray      # int64 [n_edges]  ... and that prequel
+    anime_id: np.ndarray  # int64 [n_items], -1 for gaps in the index
+    recommendable: np.ndarray  # bool  [n_items], media type may be recommended
+    nsfw: np.ndarray  # bool  [n_items]
+    unaired: np.ndarray  # bool  [n_items]
+    franchise: np.ndarray  # int64 [n_items], dense code; singletons get their own code
+    order: np.ndarray  # int64 [n_items], watch order within the franchise (0 = first)
+    has_franchise: np.ndarray  # bool  [n_items], item belongs to a multi-entry franchise
+    recap: np.ndarray  # bool  [n_items], recap / summary entry
+    total_minutes: np.ndarray  # float [n_items], episodes x episode length; NaN if unknown
+    media: np.ndarray  # object [n_items], lower-case media type ("" if unknown)
+    edge_item: np.ndarray  # int64 [n_edges]  item that has a direct prequel ...
+    edge_prequel: np.ndarray  # int64 [n_edges]  ... and that prequel
 
     @property
     def n_franchise_codes(self) -> int:
         return int(self.franchise.max()) + 1 if self.n_items else 0
 
     @classmethod
-    def build(cls, items: pd.DataFrame, anime: pd.DataFrame | None,
-              franchises: pd.DataFrame | None) -> "ItemLookup":
+    def build(cls, items: pd.DataFrame, anime: pd.DataFrame | None, franchises: pd.DataFrame | None) -> ItemLookup:
         """Align catalogue, item index and franchise tables to ``item_idx``.
 
         ``items`` needs ``item_idx`` and ``anime_id`` (``recommendable`` is used when present).
@@ -135,14 +136,21 @@ class ItemLookup:
                 recommendable[idx[bad]] = False
             flag = np.zeros(len(cat), dtype=bool)
             if "rating" in cat.columns:
-                flag |= cat["rating"].astype("string").str.lower().isin(list(NSFW_RATINGS)) \
-                    .fillna(False).to_numpy(dtype=bool)
+                flag |= (
+                    cat["rating"]
+                    .astype("string")
+                    .str.lower()
+                    .isin(list(NSFW_RATINGS))
+                    .fillna(False)
+                    .to_numpy(dtype=bool)
+                )
             if "nsfw" in cat.columns:
                 flag |= (cat["nsfw"].astype("string").str.lower() == "black").fillna(False).to_numpy(dtype=bool)
             nsfw[idx] = flag
             if "airing_status" in cat.columns:
-                unaired[idx] = (cat["airing_status"].astype("string") == "not_yet_aired") \
-                    .fillna(False).to_numpy(dtype=bool)
+                unaired[idx] = (
+                    (cat["airing_status"].astype("string") == "not_yet_aired").fillna(False).to_numpy(dtype=bool)
+                )
             if "media_type" in cat.columns:
                 media_arr[idx] = cat["media_type"].astype("string").str.lower().fillna("").to_numpy(dtype=object)
             flag = np.zeros(len(cat), dtype=bool)
@@ -174,8 +182,9 @@ class ItemLookup:
             if "prequel_ids" in fr.columns:
                 edges = fr[["item_idx", "prequel_ids"]].explode("prequel_ids").dropna(subset=["prequel_ids"])
                 if len(edges):
-                    to_idx = pd.Series(items["item_idx"].to_numpy(dtype=np.int64),
-                                       index=items["anime_id"].to_numpy(dtype=np.int64))
+                    to_idx = pd.Series(
+                        items["item_idx"].to_numpy(dtype=np.int64), index=items["anime_id"].to_numpy(dtype=np.int64)
+                    )
                     pre = edges["prequel_ids"].astype(np.int64).map(to_idx)
                     keep = pre.notna().to_numpy()
                     edge_item = edges["item_idx"].to_numpy(dtype=np.int64)[keep]
@@ -185,10 +194,21 @@ class ItemLookup:
         franchise[missing] = n_codes + np.arange(len(missing), dtype=np.int64)
         sizes = np.bincount(franchise, minlength=n_codes + len(missing)) if n else np.zeros(0, np.int64)
         has_franchise = sizes[franchise] > 1 if n else np.zeros(0, dtype=bool)
-        return cls(n_items=n, anime_id=anime_id, recommendable=recommendable, nsfw=nsfw, unaired=unaired,
-                   franchise=franchise, order=order, has_franchise=has_franchise, recap=recap,
-                   total_minutes=total_minutes, media=media_arr,
-                   edge_item=edge_item, edge_prequel=edge_prequel)
+        return cls(
+            n_items=n,
+            anime_id=anime_id,
+            recommendable=recommendable,
+            nsfw=nsfw,
+            unaired=unaired,
+            franchise=franchise,
+            order=order,
+            has_franchise=has_franchise,
+            recap=recap,
+            total_minutes=total_minutes,
+            media=media_arr,
+            edge_item=edge_item,
+            edge_prequel=edge_prequel,
+        )
 
     def minor(self, cfg: RerankConfig) -> np.ndarray:
         """True for minor entries (recaps, short specials, very short entries); all False if disabled."""
@@ -233,7 +253,7 @@ def history_status(history: UserHistory, n_items: int) -> np.ndarray:
     status = np.zeros(n_items, dtype=np.int8)
     idx = history.item_idx.astype(np.int64)
     ok = (idx >= 0) & (idx < n_items)
-    status[idx[ok]] = history.status[ok]       # later duplicates win, as on MAL
+    status[idx[ok]] = history.status[ok]  # later duplicates win, as on MAL
     return status
 
 
@@ -311,9 +331,15 @@ def mmr_select(scores: np.ndarray, vectors: np.ndarray | None, k: int, lam: floa
 # ---------------------------------------------------------------------------
 # Main entry points
 # ---------------------------------------------------------------------------
-def rerank(history: UserHistory, ranked: pd.DataFrame, items: pd.DataFrame, anime: pd.DataFrame | None,
-           franchises: pd.DataFrame | None, item_vectors: np.ndarray | None,
-           cfg: RerankConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+def rerank(
+    history: UserHistory,
+    ranked: pd.DataFrame,
+    items: pd.DataFrame,
+    anime: pd.DataFrame | None,
+    franchises: pd.DataFrame | None,
+    item_vectors: np.ndarray | None,
+    cfg: RerankConfig,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Apply the re-ranking rules. Returns ``(main, ptw_shelf)``.
 
     ``ranked`` has ``item_idx`` and ``score`` (plus optional source columns), best-first.
@@ -326,8 +352,9 @@ def rerank(history: UserHistory, ranked: pd.DataFrame, items: pd.DataFrame, anim
     return rerank_with_lookup(history, ranked, lookup, item_vectors, cfg)
 
 
-def rerank_with_lookup(history: UserHistory, ranked: pd.DataFrame, lookup: ItemLookup,
-                       item_vectors: np.ndarray | None, cfg: RerankConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+def rerank_with_lookup(
+    history: UserHistory, ranked: pd.DataFrame, lookup: ItemLookup, item_vectors: np.ndarray | None, cfg: RerankConfig
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """``rerank`` with a prebuilt :class:`ItemLookup` (what the serving pipeline calls)."""
     n = lookup.n_items
     df = ranked.reset_index(drop=True)
@@ -395,13 +422,19 @@ def rerank_with_lookup(history: UserHistory, ranked: pd.DataFrame, lookup: ItemL
     return main, shelf
 
 
-def _ptw_shelf(scored: pd.DataFrame, history: UserHistory, status: np.ndarray, allowed: np.ndarray,
-               lookup: ItemLookup, cfg: RerankConfig) -> pd.DataFrame:
+def _ptw_shelf(
+    scored: pd.DataFrame,
+    history: UserHistory,
+    status: np.ndarray,
+    allowed: np.ndarray,
+    lookup: ItemLookup,
+    cfg: RerankConfig,
+) -> pd.DataFrame:
     """PTW items from ``ranked`` (by score) followed by unscored PTW history items (most recent first)."""
     cols = ["item_idx", "score"]
     scored = scored[cols].copy()
     scored["score"] = scored["score"].astype(np.float64)
-    hist_idx = history.item_idx.astype(np.int64)[::-1]             # most recently added first
+    hist_idx = history.item_idx.astype(np.int64)[::-1]  # most recently added first
     hist_idx = hist_idx[(hist_idx >= 0) & (hist_idx < lookup.n_items)]
     ptw = hist_idx[(status[hist_idx] == int(Status.PLAN_TO_WATCH)) & allowed[hist_idx]]
     extra = pd.unique(ptw[~np.isin(ptw, scored["item_idx"].to_numpy())])

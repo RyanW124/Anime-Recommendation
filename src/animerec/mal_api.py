@@ -28,6 +28,7 @@ Design notes
 * **Secrets.** The client id and tokens never appear in logs, exception
   messages or ``repr``; response bodies quoted in errors are redacted.
 """
+
 from __future__ import annotations
 
 import json
@@ -36,7 +37,7 @@ import math
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, quote, urlparse
@@ -53,14 +54,14 @@ if TYPE_CHECKING:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.myanimelist.net/v2"
-USER_LIST_PAGE_SIZE = 1000          # MAL maximum for /users/{u}/animelist
-RANKING_MAX_PAGE_SIZE = 500         # MAL maximum for /anime/ranking and /anime/season
+USER_LIST_PAGE_SIZE = 1000  # MAL maximum for /users/{u}/animelist
+RANKING_MAX_PAGE_SIZE = 500  # MAL maximum for /anime/ranking and /anime/season
 SEASONS = ("winter", "spring", "summer", "fall")
 _RETRY_STATUSES = frozenset({403, 429})
 _PROBE_PATH = "/anime/1"
 _TOMBSTONE = {"__error__": 404}
 FINISHED_AIRING = "finished_airing"
-UNFINISHED_MAX_AGE_SECONDS = 86_400.0   # re-fetch airing / upcoming shows' cached details after a day
+UNFINISHED_MAX_AGE_SECONDS = 86_400.0  # re-fetch airing / upcoming shows' cached details after a day
 
 
 class MalApiError(Exception):
@@ -92,13 +93,22 @@ class MalClient:
     ``access_token`` was given (``from_config`` wires it to :func:`animerec.auth.load_token`).
     """
 
-    def __init__(self, client_id: str, *, base_url: str = DEFAULT_BASE_URL,
-                 requests_per_second: float = 0.6, max_retries: int = 6,
-                 backoff_seconds: float = 30.0, cooldown_seconds: float = 600.0,
-                 timeout_seconds: float = 30.0, cache_path: str | Path | None = None,
-                 transport: httpx.BaseTransport | None = None,
-                 sleep: Callable[[float], Any] = time.sleep, access_token: str | None = None,
-                 token_provider: Callable[[], str | None] | None = None) -> None:
+    def __init__(
+        self,
+        client_id: str,
+        *,
+        base_url: str = DEFAULT_BASE_URL,
+        requests_per_second: float = 0.6,
+        max_retries: int = 6,
+        backoff_seconds: float = 30.0,
+        cooldown_seconds: float = 600.0,
+        timeout_seconds: float = 30.0,
+        cache_path: str | Path | None = None,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], Any] = time.sleep,
+        access_token: str | None = None,
+        token_provider: Callable[[], str | None] | None = None,
+    ) -> None:
         if not client_id:
             raise ValueError("client_id is required")
         self._client_id = client_id
@@ -111,10 +121,13 @@ class MalClient:
         self._interval = 1.0 / requests_per_second if requests_per_second > 0 else 0.0
         self._next_allowed = -math.inf
         self._sleep = sleep
-        self._http = httpx.Client(base_url=self.base_url, transport=transport,
-                                  timeout=timeout_seconds, follow_redirects=False,
-                                  headers={"Accept": "application/json",
-                                           "User-Agent": "animerec/0.2"})
+        self._http = httpx.Client(
+            base_url=self.base_url,
+            transport=transport,
+            timeout=timeout_seconds,
+            follow_redirects=False,
+            headers={"Accept": "application/json", "User-Agent": "animerec/0.2"},
+        )
         self._cache: sqlite3.Connection | None = None
         if cache_path is not None:
             self._cache = _open_cache(Path(cache_path))
@@ -122,7 +135,7 @@ class MalClient:
 
     # ------------------------------------------------------------------ setup
     @classmethod
-    def from_config(cls, cfg: "Config", **overrides: Any) -> "MalClient":
+    def from_config(cls, cfg: Config, **overrides: Any) -> MalClient:
         """Build a client from ``cfg['mal_api']``; the client id comes from the environment."""
         from animerec.config import mal_client_id
 
@@ -137,9 +150,12 @@ class MalClient:
             "cache_path": cfg.path("cache") / "mal_api.sqlite",
         }
         if "access_token" not in overrides and "token_provider" not in overrides:
+
             def _provider() -> str | None:
                 from animerec.auth import load_token
+
                 return load_token(cfg)
+
             kwargs["token_provider"] = _provider
         kwargs.update(overrides)
         client_id = kwargs.pop("client_id", None) or mal_client_id()
@@ -152,7 +168,7 @@ class MalClient:
             self._cache.close()
             self._cache = None
 
-    def __enter__(self) -> "MalClient":
+    def __enter__(self) -> MalClient:
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -174,20 +190,23 @@ class MalClient:
         if not is_me and not username.strip():
             raise ValueError("username must be non-empty")
         path = f"/users/{'@me' if is_me else quote(username, safe='')}/animelist"
-        params = {"fields": "list_status", "limit": USER_LIST_PAGE_SIZE,
-                  "nsfw": "true" if nsfw else "false"}
+        params = {"fields": "list_status", "limit": USER_LIST_PAGE_SIZE, "nsfw": "true" if nsfw else "false"}
         entries: list[dict] = []
         for item in self._paged(path, params, user_list=True, bearer=is_me):
             parsed = _parse_list_entry(item)
             if parsed is not None:
                 entries.append(parsed)
-        logger.info("Fetched %d list entries for %s", len(entries),
-                    "@me" if is_me else "a user")
+        logger.info("Fetched %d list entries for %s", len(entries), "@me" if is_me else "a user")
         return entries
 
-    def get_anime(self, anime_id: int, fields: Sequence[str] = DETAIL_FIELDS,
-                  use_cache: bool = True, max_age: float | None = None,
-                  unfinished_max_age: float | None = UNFINISHED_MAX_AGE_SECONDS) -> dict:
+    def get_anime(
+        self,
+        anime_id: int,
+        fields: Sequence[str] = DETAIL_FIELDS,
+        use_cache: bool = True,
+        max_age: float | None = None,
+        unfinished_max_age: float | None = UNFINISHED_MAX_AGE_SECONDS,
+    ) -> dict:
         """Raw JSON for ``/anime/{id}``. Cached when a cache is configured.
 
         A cached entry is used unless it is older than ``max_age`` seconds (``None``:
@@ -218,9 +237,13 @@ class MalClient:
         self._cache_put(key, data)
         return data
 
-    def iter_ranking(self, ranking_type: str = "bypopularity", fields: Sequence[str] = LIST_FIELDS,
-                     page_size: int = RANKING_MAX_PAGE_SIZE,
-                     max_items: int | None = None) -> Iterator[dict]:
+    def iter_ranking(
+        self,
+        ranking_type: str = "bypopularity",
+        fields: Sequence[str] = LIST_FIELDS,
+        page_size: int = RANKING_MAX_PAGE_SIZE,
+        max_items: int | None = None,
+    ) -> Iterator[dict]:
         """Yield raw node dicts from ``/anime/ranking`` page by page (not cached)."""
         page_size = max(1, min(int(page_size), RANKING_MAX_PAGE_SIZE))
         params = {"ranking_type": ranking_type, "fields": ",".join(fields)}
@@ -231,28 +254,41 @@ class MalClient:
             if max_items is not None and n >= max_items:
                 return
 
-    def get_season(self, year: int, season: str, fields: Sequence[str] = LIST_FIELDS,
-                   sort: str = "anime_num_list_users", nsfw: bool = True,
-                   limit: int = RANKING_MAX_PAGE_SIZE) -> list[dict]:
+    def get_season(
+        self,
+        year: int,
+        season: str,
+        fields: Sequence[str] = LIST_FIELDS,
+        sort: str = "anime_num_list_users",
+        nsfw: bool = True,
+        limit: int = RANKING_MAX_PAGE_SIZE,
+    ) -> list[dict]:
         """Raw node dicts of every anime in a season (all pages)."""
         season = season.lower()
         if season not in SEASONS:
             raise ValueError(f"season must be one of {SEASONS}, got {season!r}")
         params = {"sort": sort, "fields": ",".join(fields), "nsfw": "true" if nsfw else "false"}
         page_size = max(1, min(int(limit), RANKING_MAX_PAGE_SIZE))
-        return [item["node"] for item in
-                self._paged(f"/anime/season/{int(year)}/{season}", params, page_size=page_size)]
+        return [
+            item["node"] for item in self._paged(f"/anime/season/{int(year)}/{season}", params, page_size=page_size)
+        ]
 
     # ------------------------------------------------------------------ paging
-    def _paged(self, path: str, params: dict[str, Any], *, page_size: int = USER_LIST_PAGE_SIZE,
-               max_items: int | None = None, user_list: bool = False,
-               bearer: bool = False) -> Iterator[dict]:
+    def _paged(
+        self,
+        path: str,
+        params: dict[str, Any],
+        *,
+        page_size: int = USER_LIST_PAGE_SIZE,
+        max_items: int | None = None,
+        user_list: bool = False,
+        bearer: bool = False,
+    ) -> Iterator[dict]:
         """Yield ``data`` items across pages, advancing by the offset in ``paging.next``."""
         offset, seen = 0, 0
         while True:
             limit = page_size if max_items is None else max(1, min(page_size, max_items - seen))
-            page = self._request(path, {**params, "limit": limit, "offset": offset},
-                                 user_list=user_list, bearer=bearer)
+            page = self._request(path, {**params, "limit": limit, "offset": offset}, user_list=user_list, bearer=bearer)
             data = page.get("data") or []
             yield from data
             seen += len(data)
@@ -266,8 +302,9 @@ class MalClient:
             offset = new_offset
 
     # ---------------------------------------------------------------- requests
-    def _request(self, path: str, params: dict[str, Any] | None = None, *,
-                 user_list: bool = False, bearer: bool = False) -> dict:
+    def _request(
+        self, path: str, params: dict[str, Any] | None = None, *, user_list: bool = False, bearer: bool = False
+    ) -> dict:
         """GET ``path`` with rate limiting, retries and error mapping; returns parsed JSON."""
         headers = self._auth_headers(bearer)
         for attempt in range(self.max_retries + 1):
@@ -300,12 +337,13 @@ class MalClient:
                 retry_after = _retry_after_seconds(resp)
             if attempt >= self.max_retries:
                 break
-            wait = min(self.backoff_seconds * 2 ** attempt, self.cooldown_seconds)
+            wait = min(self.backoff_seconds * 2**attempt, self.cooldown_seconds)
             if retry_after is not None:
                 wait = max(wait, min(retry_after, self.cooldown_seconds))
             self.stats["retries"] += 1
-            logger.warning("GET %s -> %s; backing off %.0fs (retry %d/%d)",
-                           path, reason, wait, attempt + 1, self.max_retries)
+            logger.warning(
+                "GET %s -> %s; backing off %.0fs (retry %d/%d)", path, reason, wait, attempt + 1, self.max_retries
+            )
             self._pause(wait)
         raise Throttled(f"GET {path}: gave up after {self.max_retries} retries ({reason})")
 
@@ -314,8 +352,7 @@ class MalClient:
         self._throttle()
         self.stats["requests"] += 1
         try:
-            resp = self._http.get(_PROBE_PATH, params={"fields": "id"},
-                                  headers=self._auth_headers(False))
+            resp = self._http.get(_PROBE_PATH, params={"fields": "id"}, headers=self._auth_headers(False))
         except httpx.TransportError:
             return False
         return resp.status_code == 200
@@ -373,7 +410,7 @@ class MalClient:
         except ValueError:
             fetched = None
         if fetched is not None and fetched.tzinfo is None:
-            fetched = fetched.replace(tzinfo=timezone.utc)
+            fetched = fetched.replace(tzinfo=UTC)
         return json.loads(row[0]), fetched
 
     def _cache_put(self, key: str, value: dict) -> None:
@@ -381,19 +418,19 @@ class MalClient:
             return
         self._cache.execute(
             "INSERT OR REPLACE INTO cache (key, json, fetched_at) VALUES (?, ?, ?)",
-            (key, json.dumps(value, ensure_ascii=False), datetime.now(timezone.utc).isoformat()))
+            (key, json.dumps(value, ensure_ascii=False), datetime.now(UTC).isoformat()),
+        )
         self._cache.commit()
 
 
 # ---------------------------------------------------------------------- helpers
-def _is_stale(data: dict, fetched_at: datetime | None, max_age: float | None,
-              unfinished_max_age: float | None) -> bool:
+def _is_stale(data: dict, fetched_at: datetime | None, max_age: float | None, unfinished_max_age: float | None) -> bool:
     """Whether a cached ``/anime/{id}`` response must be re-fetched (see :meth:`MalClient.get_anime`)."""
     if max_age is None and unfinished_max_age is None:
         return False
-    if fetched_at is None:                  # unknown age: only trust it when no age limit applies
+    if fetched_at is None:  # unknown age: only trust it when no age limit applies
         return max_age is not None or (data != _TOMBSTONE and data.get("status") not in (None, FINISHED_AIRING))
-    age = (datetime.now(timezone.utc) - fetched_at).total_seconds()
+    age = (datetime.now(UTC) - fetched_at).total_seconds()
     if max_age is not None and age > max_age:
         return True
     if data == _TOMBSTONE or unfinished_max_age is None:
@@ -406,8 +443,7 @@ def _open_cache(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("CREATE TABLE IF NOT EXISTS cache "
-                 "(key TEXT PRIMARY KEY, json TEXT, fetched_at TEXT)")
+    conn.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, json TEXT, fetched_at TEXT)")
     conn.commit()
     return conn
 

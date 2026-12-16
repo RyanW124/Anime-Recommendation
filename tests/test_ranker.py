@@ -3,6 +3,7 @@
 Everything is built from small hand-made frames and stub sources so these tests
 do not depend on the splits / features / models modules.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -27,8 +28,15 @@ from animerec.ranker import (
 )
 
 C, D, P = int(Status.COMPLETED), int(Status.DROPPED), int(Status.PLAN_TO_WATCH)
-RANKER_CFG = {"n_estimators": 40, "num_leaves": 15, "learning_rate": 0.1, "early_stopping_rounds": 10,
-              "min_child_samples": 10, "seed": 0, "n_jobs": 2}
+RANKER_CFG = {
+    "n_estimators": 40,
+    "num_leaves": 15,
+    "learning_rate": 0.1,
+    "early_stopping_rounds": 10,
+    "min_child_samples": 10,
+    "seed": 0,
+    "n_jobs": 2,
+}
 
 
 @dataclass
@@ -104,23 +112,37 @@ def make_task(n_users: int = 360, seed: int = 0):
         genre_idx=np.stack([item_genre, np.zeros(N_ITEMS, dtype=int)], axis=1),
         studio_idx=rng.integers(1, 5, size=(N_ITEMS, 1)),
         text=np.zeros((N_ITEMS, 4), dtype=np.float32),
-        cat={"media_type": rng.integers(1, 4, N_ITEMS), "source": rng.integers(1, 5, N_ITEMS),
-             "rating": rng.integers(1, 3, N_ITEMS), "year_bucket": rng.integers(1, 8, N_ITEMS),
-             "episodes_bucket": rng.integers(1, 4, N_ITEMS)},
+        cat={
+            "media_type": rng.integers(1, 4, N_ITEMS),
+            "source": rng.integers(1, 5, N_ITEMS),
+            "rating": rng.integers(1, 3, N_ITEMS),
+            "year_bucket": rng.integers(1, 8, N_ITEMS),
+            "episodes_bucket": rng.integers(1, 4, N_ITEMS),
+        },
     )
-    items = pd.DataFrame({
-        "item_idx": np.arange(N_ITEMS), "anime_id": 1000 + np.arange(N_ITEMS),
-        "aired_before_cutoff": np.arange(N_ITEMS) != N_ITEMS - 1,     # last item unaired -> masked
-        "recommendable": True,
-        "start_ts": pd.to_datetime("2015-01-01", utc=True) + pd.to_timedelta(rng.integers(0, 3000, N_ITEMS), "D"),
-    })
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(N_ITEMS),
+            "anime_id": 1000 + np.arange(N_ITEMS),
+            "aired_before_cutoff": np.arange(N_ITEMS) != N_ITEMS - 1,  # last item unaired -> masked
+            "recommendable": True,
+            "start_ts": pd.to_datetime("2015-01-01", utc=True) + pd.to_timedelta(rng.integers(0, 3000, N_ITEMS), "D"),
+        }
+    )
     n_list = rng.integers(10, 1000, N_ITEMS)
-    item_stats = pd.DataFrame({
-        "item_idx": np.arange(N_ITEMS), "n_list": n_list, "n_scored": n_list // 2,
-        "mean_score": rng.uniform(5, 9, N_ITEMS), "completion_rate": rng.uniform(0, 1, N_ITEMS),
-        "drop_rate": rng.uniform(0, 0.3, N_ITEMS), "ptw_rate": rng.uniform(0, 0.3, N_ITEMS),
-        "log_pop": np.log1p(n_list), "recent_pop": rng.uniform(0, 3, N_ITEMS),
-    })
+    item_stats = pd.DataFrame(
+        {
+            "item_idx": np.arange(N_ITEMS),
+            "n_list": n_list,
+            "n_scored": n_list // 2,
+            "mean_score": rng.uniform(5, 9, N_ITEMS),
+            "completion_rate": rng.uniform(0, 1, N_ITEMS),
+            "drop_rate": rng.uniform(0, 0.3, N_ITEMS),
+            "ptw_rate": rng.uniform(0, 0.3, N_ITEMS),
+            "log_pop": np.log1p(n_list),
+            "recent_pop": rng.uniform(0, 3, N_ITEMS),
+        }
+    )
     fav = rng.integers(1, N_GENRES + 1, n_users)
     histories, target_rows = [], []
     for u in range(n_users):
@@ -147,8 +169,9 @@ def make_split(histories, targets, items, item_stats, n_ranker: int):
     folds = {"ranker": histories[:n_ranker], "test": histories[n_ranker:]}
     keys = {f: {h.user_key for h in hs} for f, hs in folds.items()}
     tg = {f: targets[targets.user_key.isin(keys[f])].reset_index(drop=True) for f in folds}
-    return StubSplit(items=items, item_stats=item_stats, meta={"global_mean": 7.0, "cutoff": "2025-07-01"},
-                     hist=folds, tg=tg)
+    return StubSplit(
+        items=items, item_stats=item_stats, meta={"global_mean": 7.0, "cutoff": "2025-07-01"}, hist=folds, tg=tg
+    )
 
 
 @pytest.fixture(scope="module")
@@ -175,24 +198,54 @@ def test_ndcg_by_group():
 # build_features
 # ---------------------------------------------------------------------------
 def small_frames():
-    feats = FakeFeatures(genre_idx=np.array([[1], [1], [2], [2], [1], [2]]), studio_idx=np.array([[1]] * 6),
-                         text=np.zeros((6, 2), dtype=np.float32), cat={"media_type": np.array([1, 2, 1, 2, 1, 1])})
-    items = pd.DataFrame({"item_idx": np.arange(6), "anime_id": 10 + np.arange(6),
-                          "start_ts": pd.to_datetime(["2020-01-01", "2021-01-01", None, "2024-07-01",
-                                                      "2022-01-01", "2023-01-01"], utc=True)})
-    stats = pd.DataFrame({"item_idx": np.arange(6), "n_list": [10, 20, 30, 40, 50, 60],
-                          "mean_score": [7.0, 8.0, 6.0, 7.5, 7.2, 6.8], "log_pop": np.log1p([10, 20, 30, 40, 50, 60])})
-    franchises = pd.DataFrame({"anime_id": [10, 11, 14, 12, 13, 15], "franchise_id": [1, 1, 1, 2, 3, 4],
-                               "order": [0, 1, 2, 0, 0, 0], "prequel_ids": [[], [10], [11], [], [], []]})
+    feats = FakeFeatures(
+        genre_idx=np.array([[1], [1], [2], [2], [1], [2]]),
+        studio_idx=np.array([[1]] * 6),
+        text=np.zeros((6, 2), dtype=np.float32),
+        cat={"media_type": np.array([1, 2, 1, 2, 1, 1])},
+    )
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(6),
+            "anime_id": 10 + np.arange(6),
+            "start_ts": pd.to_datetime(
+                ["2020-01-01", "2021-01-01", None, "2024-07-01", "2022-01-01", "2023-01-01"], utc=True
+            ),
+        }
+    )
+    stats = pd.DataFrame(
+        {
+            "item_idx": np.arange(6),
+            "n_list": [10, 20, 30, 40, 50, 60],
+            "mean_score": [7.0, 8.0, 6.0, 7.5, 7.2, 6.8],
+            "log_pop": np.log1p([10, 20, 30, 40, 50, 60]),
+        }
+    )
+    franchises = pd.DataFrame(
+        {
+            "anime_id": [10, 11, 14, 12, 13, 15],
+            "franchise_id": [1, 1, 1, 2, 3, 4],
+            "order": [0, 1, 2, 0, 0, 0],
+            "prequel_ids": [[], [10], [11], [], [], []],
+        }
+    )
     hs = [UserHistory([0, 2], [C, D], [10, 3], user_key=7), UserHistory([3], [P], [0], user_key=8)]
     return feats, items, stats, franchises, hs
 
 
 def test_build_features_values_and_alignment():
     feats, items, stats, franchises, hs = small_frames()
-    cands = pd.DataFrame({"row": [0, 0, 0, 1, 1], "user_key": [7, 7, 7, 8, 8], "item_idx": [1, 3, 4, 1, 2],
-                          "n_sources": [1, 1, 1, 1, 1], "a_score": [0.9, 0.5, np.nan, 0.2, 0.1],
-                          "a_rank": [1, 2, 3, 1, 2]}, index=[10, 11, 12, 13, 14])
+    cands = pd.DataFrame(
+        {
+            "row": [0, 0, 0, 1, 1],
+            "user_key": [7, 7, 7, 8, 8],
+            "item_idx": [1, 3, 4, 1, 2],
+            "n_sources": [1, 1, 1, 1, 1],
+            "a_score": [0.9, 0.5, np.nan, 0.2, 0.1],
+            "a_rank": [1, 2, 3, 1, 2],
+        },
+        index=[10, 11, 12, 13, 14],
+    )
     ref = pd.Timestamp("2025-01-01", tz="UTC")
     X = build_features(cands, hs, items, stats, feats, franchises, 7.0, ref)
     assert list(X.index) == list(cands.index)
@@ -225,10 +278,18 @@ def test_franchise_features_ignore_entries_started_after_ref_ts():
     """Regression: fr_size / fr_order / prequel features used the live relation graph, so a
     sequel aired (or announced) after the cutoff leaked into ranker training rows."""
     feats, items, stats, franchises, hs = small_frames()
-    cands = pd.DataFrame({"row": [0, 0], "user_key": [7, 7], "item_idx": [1, 4], "n_sources": [1, 1],
-                          "a_score": [0.9, 0.5], "a_rank": [1, 2]})
+    cands = pd.DataFrame(
+        {
+            "row": [0, 0],
+            "user_key": [7, 7],
+            "item_idx": [1, 4],
+            "n_sources": [1, 1],
+            "a_score": [0.9, 0.5],
+            "a_rank": [1, 2],
+        }
+    )
     late = build_features(cands, hs, items, stats, feats, franchises, 7.0, pd.Timestamp("2025-01-01", tz="UTC"))
-    assert late.loc[0, "fr_size"] == 3                     # items 0, 1, 4 had all started
+    assert late.loc[0, "fr_size"] == 3  # items 0, 1, 4 had all started
     # as of mid-2021 item 4 (franchise 1, order 2, start 2022) did not exist yet
     early = build_features(cands, hs, items, stats, feats, franchises, 7.0, pd.Timestamp("2021-06-01", tz="UTC"))
     assert early.loc[0, "fr_size"] == 2 and early.loc[0, "fr_order"] == 1
@@ -245,18 +306,26 @@ def test_franchise_index_restricted_reorders_and_drops_edges():
 
     _, items, _, franchises, _ = small_frames()
     fidx = FranchiseIndex.from_frames(franchises, items)
-    keep = np.array([False, True, True, True, True, True])      # first entry of franchise 1 unknown
+    keep = np.array([False, True, True, True, True, True])  # first entry of franchise 1 unknown
     r = fidx.restricted(keep)
     assert r.franchise_of[0] == -1 and r.order[1] == 0 and r.order[4] == 1
     assert r.sizes[fidx.franchise_of[1]] == 2
-    assert r.n_prequels[1] == 0 and r.n_prequels[4] == 1        # edge 1 -> 0 dropped, 4 -> 1 kept
+    assert r.n_prequels[1] == 0 and r.n_prequels[4] == 1  # edge 1 -> 0 dropped, 4 -> 1 kept
     assert fidx.restricted(np.ones(6, dtype=bool)) is fidx
 
 
 def test_build_features_order_invariant_and_stable_columns():
     feats, items, stats, franchises, hs = small_frames()
-    cands = pd.DataFrame({"row": [0, 0, 1, 1], "user_key": [7, 7, 8, 8], "item_idx": [1, 3, 1, 2],
-                          "n_sources": [1, 1, 1, 1], "a_score": [0.9, 0.5, 0.2, 0.1], "a_rank": [1, 2, 1, 2]})
+    cands = pd.DataFrame(
+        {
+            "row": [0, 0, 1, 1],
+            "user_key": [7, 7, 8, 8],
+            "item_idx": [1, 3, 1, 2],
+            "n_sources": [1, 1, 1, 1],
+            "a_score": [0.9, 0.5, 0.2, 0.1],
+            "a_rank": [1, 2, 1, 2],
+        }
+    )
     ref = pd.Timestamp("2025-01-01", tz="UTC")
     X = build_features(cands, hs, items, stats, feats, franchises, 7.0, ref, batch_size=1)
     shuffled = cands.sample(frac=1.0, random_state=3)
@@ -292,8 +361,8 @@ def test_ranker_learns_and_beats_best_source(task, tmp_path):
     # held-out test users: ranker vs the best single source ordering of the same candidates
     X, y, groups = make_training_frame(split, sources, feats, None, per_source=40, fold="test")
     assert groups.sum() == len(X) == len(y)
-    assert (np.diff(pd.factorize(X["user_key"])[0]) >= 0).all()          # rows grouped by user
-    assert not X["item_idx"].eq(N_ITEMS - 1).any()                        # unaired item masked
+    assert (np.diff(pd.factorize(X["user_key"])[0]) >= 0).all()  # rows grouped by user
+    assert not X["item_idx"].eq(N_ITEMS - 1).any()  # unaired item masked
     ranked = ndcg_by_group(ranker.predict(X), y, groups).mean()
     best_source = max(source_baselines(X, y, groups).values())
     assert ranked > best_source + 0.1, (ranked, best_source)
@@ -311,7 +380,7 @@ def test_train_ranker_single_group_fits_without_validation(task):
     time and fit() then raised 'no query group has a positive label'."""
     feats, items, stats, histories, targets, sources = task
     cfg = {"ranker": RANKER_CFG, "candidates": {"per_source": 40}}
-    for u in range(12):                       # every user once: none may crash
+    for u in range(12):  # every user once: none may crash
         split = make_split([histories[u]], targets, items, stats, n_ranker=1)
         ranker = train_ranker(split, sources, feats, None, cfg)
         assert ranker.report["val_users"] == 0 and ranker.report["train_users"] == 1
@@ -325,7 +394,7 @@ def test_validation_users_are_deterministic_and_held_out(task):
     keys = np.array([h.user_key for h in histories[:240]])
     vm = validation_users(keys, cfg)
     assert vm.dtype == bool and 0.1 < vm.mean() < 0.4
-    np.testing.assert_array_equal(vm, validation_users(keys[::-1], cfg)[::-1])   # per key, not per position
+    np.testing.assert_array_equal(vm, validation_users(keys[::-1], cfg)[::-1])  # per key, not per position
     split = make_split(histories, targets, items, stats, n_ranker=240)
     ranker = train_ranker(split, sources, feats, None, cfg)
     assert ranker.report["val_users"] == int(vm.sum())
@@ -338,9 +407,9 @@ def test_make_training_frame_labels(task):
     X, y, groups = make_training_frame(split, sources, feats, None, per_source=20, fold="ranker")
     lab = X[["user_key", "item_idx"]].assign(y=y).merge(split.targets("ranker"), on=["user_key", "item_idx"])
     assert (lab["y"] == lab["grade"]).all()
-    assert y.sum() == lab["grade"].sum()                                   # non-targets are 0
+    assert y.sum() == lab["grade"].sum()  # non-targets are 0
     hist_pairs = {(h.user_key, int(i)) for h in split.histories("ranker") for i in h.item_idx}
-    assert not any(p in hist_pairs for p in zip(X.user_key, X.item_idx))  # history never a candidate
+    assert not any(p in hist_pairs for p in zip(X.user_key, X.item_idx, strict=True))  # history never a candidate
 
 
 def test_ranked_pipeline(task, tmp_path):
@@ -364,6 +433,12 @@ def test_ranked_pipeline(task, tmp_path):
     assert ranked.groupby("row")["score"].apply(lambda x: x.is_monotonic_decreasing).all()
 
     pipe.save(str(tmp_path / "pipe"))
-    loaded = RankedPipeline.load(str(tmp_path / "pipe"), sources=sources, features=feats, items=items,
-                                 item_stats=stats, mask=items["item_idx"].eq(N_ITEMS - 1).to_numpy())
+    loaded = RankedPipeline.load(
+        str(tmp_path / "pipe"),
+        sources=sources,
+        features=feats,
+        items=items,
+        item_stats=stats,
+        mask=items["item_idx"].eq(N_ITEMS - 1).to_numpy(),
+    )
     np.testing.assert_allclose(loaded.score(hs), s, rtol=1e-5, atol=1e-6)

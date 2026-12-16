@@ -22,6 +22,7 @@ Output (``franchises.parquet``): ``anime_id, franchise_id, order, prequel_ids``;
 ``franchise_id`` is dense (0..F-1, numbered by each franchise's smallest anime_id)
 and ``order`` is 0 for the first entry. Every catalogue anime has a row.
 """
+
 from __future__ import annotations
 
 import heapq
@@ -41,12 +42,17 @@ from animerec.data.schema import FRANCHISE_RELATIONS
 logger = logging.getLogger(__name__)
 
 FRANCHISE_FILE = "franchises.parquet"
-FRANCHISE_SCHEMA = pa.schema([("anime_id", pa.int32()), ("franchise_id", pa.int32()),
-                              ("order", pa.int32()), ("prequel_ids", pa.list_(pa.int32()))])
+FRANCHISE_SCHEMA = pa.schema(
+    [
+        ("anime_id", pa.int32()),
+        ("franchise_id", pa.int32()),
+        ("order", pa.int32()),
+        ("prequel_ids", pa.list_(pa.int32())),
+    ]
+)
 _UNKNOWN_DATE = np.int64(99_999_999)
 #: Relations that always put two entries in the same franchise.
-CORE_RELATIONS = frozenset({"sequel", "prequel", "alternative_version", "alternative_setting",
-                            "full_story", "summary"})
+CORE_RELATIONS = frozenset({"sequel", "prequel", "alternative_version", "alternative_setting", "full_story", "summary"})
 #: Side-story links: merge cores unless they come from a crossover.
 SOFT_RELATIONS = frozenset(FRANCHISE_RELATIONS) - CORE_RELATIONS
 
@@ -56,8 +62,9 @@ def build_franchises(relations: pd.DataFrame, anime: pd.DataFrame) -> pd.DataFra
     anime_ids = anime["anime_id"].to_numpy(dtype=np.int64)
     if len(np.unique(anime_ids)) != len(anime_ids):
         raise ValueError("anime table has duplicate anime_id values")
-    rel = relations.loc[relations["relation_type"].isin(FRANCHISE_RELATIONS),
-                        ["anime_id", "related_id", "relation_type"]]
+    rel = relations.loc[
+        relations["relation_type"].isin(FRANCHISE_RELATIONS), ["anime_id", "related_id", "relation_type"]
+    ]
     src_id = rel["anime_id"].to_numpy(dtype=np.int64)
     dst_id = rel["related_id"].to_numpy(dtype=np.int64)
     rtype = rel["relation_type"].to_numpy(dtype=object)
@@ -75,8 +82,11 @@ def build_franchises(relations: pd.DataFrame, anime: pd.DataFrame) -> pd.DataFra
     before = np.concatenate([src[is_seq], dst[is_pre]])
     after = np.concatenate([dst[is_seq], src[is_pre]])
     keep = before != after
-    pairs = np.unique(np.stack([before[keep], after[keep]], axis=1), axis=0) if keep.any() \
+    pairs = (
+        np.unique(np.stack([before[keep], after[keep]], axis=1), axis=0)
+        if keep.any()
         else np.empty((0, 2), dtype=np.int64)
+    )
 
     date_key = np.full(n, _UNKNOWN_DATE, dtype=np.int64)
     date_key[np.searchsorted(nodes, anime_ids)] = _date_keys(anime)
@@ -92,19 +102,31 @@ def build_franchises(relations: pd.DataFrame, anime: pd.DataFrame) -> pd.DataFra
 
     # Direct prequels within the catalogue. Pairs contradicting the final order (only possible
     # in broken cycles) are dropped so the sequel gate can never deadlock.
-    in_cat = (np.isin(nodes[pairs[:, 0]], anime_ids) & np.isin(nodes[pairs[:, 1]], anime_ids)
-              & (rank[pairs[:, 0]] < rank[pairs[:, 1]]))
+    in_cat = (
+        np.isin(nodes[pairs[:, 0]], anime_ids)
+        & np.isin(nodes[pairs[:, 1]], anime_ids)
+        & (rank[pairs[:, 0]] < rank[pairs[:, 1]])
+    )
     pre = pd.DataFrame({"anime_id": nodes[pairs[in_cat, 1]], "prequel": nodes[pairs[in_cat, 0]]})
-    pre_lists = pre.sort_values(["anime_id", "prequel"]).groupby("anime_id")["prequel"].agg(
-        lambda s: s.astype(int).tolist())
+    pre_lists = (
+        pre.sort_values(["anime_id", "prequel"]).groupby("anime_id")["prequel"].agg(lambda s: s.astype(int).tolist())
+    )
     df["prequel_ids"] = df["anime_id"].map(pre_lists)
     df["prequel_ids"] = [v if isinstance(v, list) else [] for v in df["prequel_ids"]]
 
-    out = df[["anime_id", "franchise_id", "order", "prequel_ids"]].astype(
-        {"anime_id": "int32", "franchise_id": "int32", "order": "int32"}).reset_index(drop=True)
+    out = (
+        df[["anime_id", "franchise_id", "order", "prequel_ids"]]
+        .astype({"anime_id": "int32", "franchise_id": "int32", "order": "int32"})
+        .reset_index(drop=True)
+    )
     sizes = out["franchise_id"].value_counts()
-    logger.info("Built %d franchises over %d anime (%d multi-entry, largest %d)",
-                len(sizes), len(out), int((sizes > 1).sum()), int(sizes.max()) if len(sizes) else 0)
+    logger.info(
+        "Built %d franchises over %d anime (%d multi-entry, largest %d)",
+        len(sizes),
+        len(out),
+        int((sizes > 1).sum()),
+        int(sizes.max()) if len(sizes) else 0,
+    )
     return out
 
 
@@ -112,8 +134,7 @@ def save_franchises(franchises: pd.DataFrame, processed_dir: Path) -> Path:
     """Write ``franchises.parquet`` atomically; returns its path."""
     path = Path(processed_dir) / FRANCHISE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    table = pa.Table.from_pandas(franchises[FRANCHISE_SCHEMA.names], schema=FRANCHISE_SCHEMA,
-                                 preserve_index=False)
+    table = pa.Table.from_pandas(franchises[FRANCHISE_SCHEMA.names], schema=FRANCHISE_SCHEMA, preserve_index=False)
     tmp = path.with_name(path.name + ".tmp")
     pq.write_table(table, tmp)
     os.replace(tmp, path)
@@ -140,16 +161,18 @@ def _group(n: int, src: np.ndarray, dst: np.ndarray, core: np.ndarray) -> np.nda
     size = np.bincount(core_comp, minlength=n_core)
     ca, cb = core_comp[src[~core]], core_comp[dst[~core]]
     diff = ca != cb
-    pairs = np.unique(np.sort(np.stack([ca[diff], cb[diff]], axis=1), axis=1), axis=0) if diff.any() \
+    pairs = (
+        np.unique(np.sort(np.stack([ca[diff], cb[diff]], axis=1), axis=1), axis=0)
+        if diff.any()
         else np.empty((0, 2), dtype=np.int64)
+    )
     # Directed view of every soft link between distinct cores, to count each core's neighbours.
     me = np.concatenate([pairs[:, 0], pairs[:, 1]])
     other = np.concatenate([pairs[:, 1], pairs[:, 0]])
     big = (size[other] >= 2) & (size[other] >= size[me])
     bridge = np.bincount(me[big], minlength=n_core) >= 2
     if bridge.any():
-        logger.info("Franchise grouping: %d crossover core(s) kept apart from the series they link",
-                    int(bridge.sum()))
+        logger.info("Franchise grouping: %d crossover core(s) kept apart from the series they link", int(bridge.sum()))
     keep = ~(bridge[pairs[:, 0]] | bridge[pairs[:, 1]])
     merged = _components(n_core, pairs[keep, 0], pairs[keep, 1])
     return merged[core_comp]
@@ -160,8 +183,11 @@ def _date_keys(anime: pd.DataFrame) -> np.ndarray:
 
     Falls back to ``start_year`` when the date is missing; unknown dates sort last.
     """
-    s = anime["start_date"].astype("string").fillna("") if "start_date" in anime else \
-        pd.Series([""] * len(anime), dtype="string")
+    s = (
+        anime["start_date"].astype("string").fillna("")
+        if "start_date" in anime
+        else pd.Series([""] * len(anime), dtype="string")
+    )
     year = pd.to_numeric(s.str.slice(0, 4), errors="coerce")
     month = pd.to_numeric(s.str.slice(5, 7), errors="coerce").fillna(0)
     day = pd.to_numeric(s.str.slice(8, 10), errors="coerce").fillna(0)
@@ -204,7 +230,7 @@ def _topological_rank(n: int, before: np.ndarray, after: np.ndarray, key: np.nda
             n_forced += 1
         done[i] = True
         rank[i] = r
-        for j in succ[indptr[i]:indptr[i + 1]]:
+        for j in succ[indptr[i] : indptr[i + 1]]:
             indeg[j] -= 1
             if indeg[j] == 0 and not done[j]:
                 heapq.heappush(heap, (int(key[j]), int(j)))

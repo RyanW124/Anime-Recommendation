@@ -14,6 +14,7 @@ popularity, are modelled; every other item scores ``-inf``.
 
 This module also holds the sparse helpers shared with :mod:`animerec.models.itemknn`.
 """
+
 from __future__ import annotations
 
 import json
@@ -35,14 +36,15 @@ log = logging.getLogger(__name__)
 CONSUMED_STATUSES: tuple[int, ...] = (int(Status.WATCHING), int(Status.COMPLETED), int(Status.ON_HOLD))
 
 # Budget (bytes) for one dense Gram block; bounds peak memory of block products.
-_GRAM_BLOCK_BYTES = 256 * 1024 ** 2
+_GRAM_BLOCK_BYTES = 256 * 1024**2
 
 
 # ---------------------------------------------------------------------------
 # Shared sparse helpers
 # ---------------------------------------------------------------------------
-def binary_train_matrix(interactions: pd.DataFrame, n_items: int,
-                        statuses: Sequence[int] = CONSUMED_STATUSES) -> sp.csr_matrix:
+def binary_train_matrix(
+    interactions: pd.DataFrame, n_items: int, statuses: Sequence[int] = CONSUMED_STATUSES
+) -> sp.csr_matrix:
     """Binary float32 CSR ``[n_users, n_items]`` from train interactions.
 
     Rows are a dense re-index of the users that have at least one kept entry (user
@@ -56,15 +58,19 @@ def binary_train_matrix(interactions: pd.DataFrame, n_items: int,
         raise ValueError("item_idx out of range [0, n_items)")
     _, rows = np.unique(users, return_inverse=True)
     n_users = int(rows.max()) + 1 if len(rows) else 0
-    X = sp.csr_matrix((np.ones(len(items), dtype=np.float32), (rows.astype(np.int64), items)),
-                      shape=(n_users, n_items), dtype=np.float32)
+    X = sp.csr_matrix(
+        (np.ones(len(items), dtype=np.float32), (rows.astype(np.int64), items)),
+        shape=(n_users, n_items),
+        dtype=np.float32,
+    )
     X.sum_duplicates()
     X.data[:] = 1.0
     return X
 
 
-def histories_matrix(histories: Sequence[UserHistory], n_items: int,
-                     statuses: Sequence[int] = CONSUMED_STATUSES) -> sp.csr_matrix:
+def histories_matrix(
+    histories: Sequence[UserHistory], n_items: int, statuses: Sequence[int] = CONSUMED_STATUSES
+) -> sp.csr_matrix:
     """Binary float32 CSR ``[len(histories), n_items]`` of the histories' consumed entries.
 
     Item indices outside ``[0, n_items)`` (e.g. unknown live items) are ignored.
@@ -76,15 +82,17 @@ def histories_matrix(histories: Sequence[UserHistory], n_items: int,
     items = np.concatenate([h.item_idx for h in histories]).astype(np.int64)
     status = np.concatenate([h.status for h in histories])
     keep = np.isin(status, np.asarray(statuses, dtype=status.dtype)) & (items >= 0) & (items < n_items)
-    X = sp.csr_matrix((np.ones(int(keep.sum()), dtype=np.float32), (rows[keep], items[keep])),
-                      shape=(len(histories), n_items), dtype=np.float32)
+    X = sp.csr_matrix(
+        (np.ones(int(keep.sum()), dtype=np.float32), (rows[keep], items[keep])),
+        shape=(len(histories), n_items),
+        dtype=np.float32,
+    )
     X.sum_duplicates()
     X.data[:] = 1.0
     return X
 
 
-def gram_blocks(X: sp.spmatrix, block_bytes: int = _GRAM_BLOCK_BYTES
-                ) -> Iterator[tuple[int, int, np.ndarray]]:
+def gram_blocks(X: sp.spmatrix, block_bytes: int = _GRAM_BLOCK_BYTES) -> Iterator[tuple[int, int, np.ndarray]]:
     """Yield ``(start, stop, (X^T X)[:, start:stop])`` as dense float32 blocks.
 
     Computes the item-item co-occurrence matrix a column block at a time so that
@@ -125,6 +133,7 @@ def resolve_device(device: str) -> str:
         return "cpu"
     try:
         import torch
+
         available = torch.cuda.is_available()
     except ImportError:  # pragma: no cover - torch is a dependency
         available = False
@@ -201,15 +210,16 @@ class EASE:
 
     name = "ease"
 
-    def __init__(self, l2: float = 500.0, topk_prune: int | None = 200, max_items: int | None = 25000,
-                 device: str = "auto") -> None:
+    def __init__(
+        self, l2: float = 500.0, topk_prune: int | None = 200, max_items: int | None = 25000, device: str = "auto"
+    ) -> None:
         self.l2 = float(l2)
         self.topk_prune = int(topk_prune) if topk_prune else 0
         self.max_items = int(max_items) if max_items else 0
         self.device = device
-        self.B: sp.csr_matrix | None = None          # [n_items, n_items], global item_idx space
-        self.item_ids: np.ndarray | None = None       # modelled item_idx (sorted)
-        self.scorable: np.ndarray | None = None       # bool [n_items]
+        self.B: sp.csr_matrix | None = None  # [n_items, n_items], global item_idx space
+        self.item_ids: np.ndarray | None = None  # modelled item_idx (sorted)
+        self.scorable: np.ndarray | None = None  # bool [n_items]
         self.n_items: int = 0
 
     # -- training ---------------------------------------------------------
@@ -233,7 +243,7 @@ class EASE:
             cand = np.sort(cand[order])
         return cand
 
-    def fit(self, data: TrainData) -> "EASE":
+    def fit(self, data: TrainData) -> EASE:
         t0 = time.perf_counter()
         n = int(data.n_items)
         X = binary_train_matrix(data.interactions, n)
@@ -243,8 +253,16 @@ class EASE:
         if m == 0:
             raise ValueError("EASE: no warm items with interactions to model")
         device = resolve_device(self.device)
-        log.info("EASE fit: %d users, %d nnz, %d/%d items modelled, l2=%.1f, device=%s, "
-                 "dense Gram %.2f GB", X.shape[0], X.nnz, m, n, self.l2, device, m * m * 4 / 1e9)
+        log.info(
+            "EASE fit: %d users, %d nnz, %d/%d items modelled, l2=%.1f, device=%s, dense Gram %.2f GB",
+            X.shape[0],
+            X.nnz,
+            m,
+            n,
+            self.l2,
+            device,
+            m * m * 4 / 1e9,
+        )
 
         Xs = X[:, item_ids]
         G = np.empty((m, m), dtype=np.float32)
@@ -277,11 +295,11 @@ class EASE:
         rows_l, cols_l, vals_l = [], [], []
         for start in range(0, m, block):
             stop = min(m, start + block)
-            Bt = -P[start:stop] / diag[start:stop, None]       # rows = target item j, cols = neighbour i
+            Bt = -P[start:stop] / diag[start:stop, None]  # rows = target item j, cols = neighbour i
             Bt[np.arange(stop - start), np.arange(start, stop)] = 0.0
             r, c, v = topk_per_row(Bt, k, by_abs=True)
-            cols_l.append(item_ids[r + start])                 # target item (column of B)
-            rows_l.append(item_ids[c])                         # neighbour item (row of B)
+            cols_l.append(item_ids[r + start])  # target item (column of B)
+            rows_l.append(item_ids[c])  # neighbour item (row of B)
             vals_l.append(v.astype(np.float32))
         rows = np.concatenate(rows_l)
         cols = np.concatenate(cols_l)
@@ -313,19 +331,35 @@ class EASE:
         self._check_fitted()
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        params = {"name": self.name, "l2": self.l2, "topk_prune": self.topk_prune,
-                  "max_items": self.max_items, "device": self.device, "n_items": self.n_items}
+        params = {
+            "name": self.name,
+            "l2": self.l2,
+            "topk_prune": self.topk_prune,
+            "max_items": self.max_items,
+            "device": self.device,
+            "n_items": self.n_items,
+        }
         with open(p, "wb") as f:
-            np.savez(f, data=self.B.data, indices=self.B.indices, indptr=self.B.indptr,
-                     shape=np.asarray(self.B.shape, dtype=np.int64), item_ids=self.item_ids,
-                     params=np.asarray(json.dumps(params)))
+            np.savez(
+                f,
+                data=self.B.data,
+                indices=self.B.indices,
+                indptr=self.B.indptr,
+                shape=np.asarray(self.B.shape, dtype=np.int64),
+                item_ids=self.item_ids,
+                params=np.asarray(json.dumps(params)),
+            )
 
     @classmethod
-    def load(cls, path: str) -> "EASE":
+    def load(cls, path: str) -> EASE:
         with np.load(path, allow_pickle=False) as z:
             params = json.loads(str(z["params"]))
-            model = cls(l2=params["l2"], topk_prune=params["topk_prune"], max_items=params["max_items"],
-                        device=params.get("device", "auto"))
+            model = cls(
+                l2=params["l2"],
+                topk_prune=params["topk_prune"],
+                max_items=params["max_items"],
+                device=params.get("device", "auto"),
+            )
             shape = tuple(int(s) for s in z["shape"])
             model.B = sp.csr_matrix((z["data"], z["indices"], z["indptr"]), shape=shape)
             model.item_ids = z["item_ids"].astype(np.int64)

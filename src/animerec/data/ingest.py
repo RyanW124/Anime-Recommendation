@@ -17,6 +17,7 @@ Pipeline (all SQL):
    ``user_key`` assigned in hash order (so it reveals nothing about the raw id).
 4. ``COPY ... TO parquet`` (written to a temp file, then atomically renamed).
 """
+
 from __future__ import annotations
 
 import logging
@@ -35,8 +36,18 @@ log = logging.getLogger(__name__)
 __all__ = ["inspect_raw", "ingest"]
 
 _FLOAT_TYPES = ("FLOAT", "DOUBLE", "REAL", "DECIMAL")
-_INT_TYPES = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT",
-              "UINTEGER", "UBIGINT", "UHUGEINT")
+_INT_TYPES = (
+    "TINYINT",
+    "SMALLINT",
+    "INTEGER",
+    "BIGINT",
+    "HUGEINT",
+    "UTINYINT",
+    "USMALLINT",
+    "UINTEGER",
+    "UBIGINT",
+    "UHUGEINT",
+)
 _VALID_CODES = {int(s) for s in Status}
 # Exact CSV row counts are only computed below this size; larger files get an estimate.
 _CSV_EXACT_COUNT_BYTES = 512 * 1024 * 1024
@@ -45,6 +56,7 @@ _CSV_EXACT_COUNT_BYTES = 512 * 1024 * 1024
 # ---------------------------------------------------------------------------
 # SQL helpers
 # ---------------------------------------------------------------------------
+
 
 def _lit(value: str | os.PathLike) -> str:
     """A SQL string literal (paths use forward slashes so Windows paths work)."""
@@ -119,15 +131,19 @@ def _status_key_expr(col: str) -> str:
     """Raw status as a lookup key: integers (also 2.0 / '2') -> '2', text -> lower/trimmed."""
     c = _ident(col)
     d = f"TRY_CAST({c} AS DOUBLE)"
-    integral = (f"CASE WHEN {d} = floor({d}) AND NOT isnan({d}) AND NOT isinf({d}) "
-                f"THEN CAST(TRY_CAST({d} AS BIGINT) AS VARCHAR) END")
+    integral = (
+        f"CASE WHEN {d} = floor({d}) AND NOT isnan({d}) AND NOT isinf({d}) "
+        f"THEN CAST(TRY_CAST({d} AS BIGINT) AS VARCHAR) END"
+    )
     return f"COALESCE({integral}, lower(trim(CAST({c} AS VARCHAR))))"
 
 
 def _epoch_expr(x: str) -> str:
     """Epoch seconds or milliseconds (numeric SQL expression) -> TIMESTAMPTZ."""
-    return (f"CASE WHEN {x} IS NULL OR isnan({x}) OR {x} <= 0 OR {x} >= 1e14 THEN NULL "
-            f"WHEN {x} >= 1e11 THEN to_timestamp({x} / 1000.0) ELSE to_timestamp({x}) END")
+    return (
+        f"CASE WHEN {x} IS NULL OR isnan({x}) OR {x} <= 0 OR {x} >= 1e14 THEN NULL "
+        f"WHEN {x} >= 1e11 THEN to_timestamp({x} / 1000.0) ELSE to_timestamp({x}) END"
+    )
 
 
 def _timestamp_expr(col: str, dtype: str) -> str:
@@ -139,8 +155,7 @@ def _timestamp_expr(col: str, dtype: str) -> str:
     if _is_type(t, _INT_TYPES) or _is_type(t, _FLOAT_TYPES):
         return _epoch_expr(f"CAST({c} AS DOUBLE)")
     # text: ISO strings, or epoch numbers stored as text
-    return (f"COALESCE(TRY_CAST({c} AS TIMESTAMPTZ), "
-            f"{_epoch_expr(f'TRY_CAST({c} AS DOUBLE)')})")
+    return f"COALESCE(TRY_CAST({c} AS TIMESTAMPTZ), {_epoch_expr(f'TRY_CAST({c} AS DOUBLE)')})"
 
 
 def _normalise_status_key(key: Any) -> str:
@@ -172,8 +187,8 @@ def _resolve(cfg: Config, p: str) -> Path:
 # inspect_raw
 # ---------------------------------------------------------------------------
 
-def inspect_raw(path: str | Path, n: int = 5, sample_rows: int = 200_000,
-                max_categories: int = 25) -> str:
+
+def inspect_raw(path: str | Path, n: int = 5, sample_rows: int = 200_000, max_categories: int = 25) -> str:
     """Human-readable report of a raw dump, so the ``[ingest]`` mapping can be filled in.
 
     Shows the schema, the row count (from parquet metadata, so it is instant on a
@@ -220,8 +235,7 @@ def inspect_raw(path: str | Path, n: int = 5, sample_rows: int = 200_000,
         stats = con.execute(f"SELECT {', '.join(aggs)} FROM sample").fetchone()
         for i, (name, dtype) in enumerate(cols.items()):
             non_null, n_distinct = stats[2 * i], stats[2 * i + 1]
-            line = (f"  {name:<{width}}  null {100.0 * (n_sample - non_null) / n_sample:5.1f}%  "
-                    f"distinct {n_distinct:,}")
+            line = f"  {name:<{width}}  null {100.0 * (n_sample - non_null) / n_sample:5.1f}%  distinct {n_distinct:,}"
             if _is_type(dtype, _INT_TYPES + _FLOAT_TYPES) or dtype.upper().startswith(("TIMESTAMP", "DATE")):
                 lo, hi = con.execute(f"SELECT min({_ident(name)}), max({_ident(name)}) FROM sample").fetchone()
                 line += f"  min {lo}  max {hi}"
@@ -255,6 +269,7 @@ def _row_count(con: duckdb.DuckDBPyConnection, path: Path, fmt: str, src: str) -
 # ---------------------------------------------------------------------------
 # ingest
 # ---------------------------------------------------------------------------
+
 
 def ingest(cfg: Config) -> dict:
     """Map the raw dump described by ``cfg['ingest']`` onto ``schema.INTERACTION_COLS``.
@@ -310,15 +325,20 @@ def ingest(cfg: Config) -> dict:
         updated_col, watched_col = optional("updated_col"), optional("watched_col")
 
         con.register("status_map_df", _status_map_frame(dict(ic.get("status_map", {}))))
-        con.execute("CREATE TEMP TABLE status_map AS SELECT raw_value::VARCHAR AS raw_value, "
-                    "code::TINYINT AS code FROM status_map_df")
+        con.execute(
+            "CREATE TEMP TABLE status_map AS SELECT raw_value::VARCHAR AS raw_value, "
+            "code::TINYINT AS code FROM status_map_df"
+        )
         con.unregister("status_map_df")
 
         score_raw = f"TRY_CAST({_ident(score_col)} AS DOUBLE)" if score_col else "CAST(0 AS DOUBLE)"
-        updated = (_timestamp_expr(updated_col, cols[updated_col]) if updated_col
-                   else "CAST(NULL AS TIMESTAMPTZ)")
-        watched = (f"CAST(LEAST(GREATEST(COALESCE(TRY_CAST(TRY_CAST({_ident(watched_col)} AS DOUBLE) "
-                   f"AS BIGINT), -1), -1), 32767) AS SMALLINT)" if watched_col else "CAST(-1 AS SMALLINT)")
+        updated = _timestamp_expr(updated_col, cols[updated_col]) if updated_col else "CAST(NULL AS TIMESTAMPTZ)"
+        watched = (
+            f"CAST(LEAST(GREATEST(COALESCE(TRY_CAST(TRY_CAST({_ident(watched_col)} AS DOUBLE) "
+            f"AS BIGINT), -1), -1), 32767) AS SMALLINT)"
+            if watched_col
+            else "CAST(-1 AS SMALLINT)"
+        )
 
         con.execute(f"""
             CREATE TEMP TABLE staged AS
@@ -385,11 +405,10 @@ def ingest(cfg: Config) -> dict:
             CREATE TEMP TABLE kept AS
             SELECT user_raw, n_entries,
                    CAST(row_number() OVER (ORDER BY h, user_raw) - 1 AS INTEGER) AS user_key
-            FROM (SELECT * FROM user_counts WHERE {' AND '.join(where)} ORDER BY h, user_raw {limit})
+            FROM (SELECT * FROM user_counts WHERE {" AND ".join(where)} ORDER BY h, user_raw {limit})
         """)
         n_users_raw = con.execute("SELECT count(*) FROM user_counts").fetchone()[0]
-        n_users_eligible = con.execute(
-            f"SELECT count(*) FROM user_counts WHERE {' AND '.join(where)}").fetchone()[0]
+        n_users_eligible = con.execute(f"SELECT count(*) FROM user_counts WHERE {' AND '.join(where)}").fetchone()[0]
         n_users = con.execute("SELECT count(*) FROM kept").fetchone()[0]
 
         out_path = out_dir / "interactions.parquet"
@@ -434,8 +453,11 @@ def ingest(cfg: Config) -> dict:
     }
     log.info("ingest: %s", summary)
     if n_unknown_status:
-        log.warning("ingest: dropped %d rows with unmapped statuses %s; extend [ingest] status_map if needed",
-                    n_unknown_status, summary["unknown_status_values"])
+        log.warning(
+            "ingest: dropped %d rows with unmapped statuses %s; extend [ingest] status_map if needed",
+            n_unknown_status,
+            summary["unknown_status_values"],
+        )
     return summary
 
 

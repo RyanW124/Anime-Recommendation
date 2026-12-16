@@ -1,4 +1,5 @@
 """Smoke tests for the frozen shared contracts."""
+
 import numpy as np
 
 from animerec.config import load_config
@@ -8,7 +9,7 @@ from animerec.models.base import UserHistory
 
 def test_config_loads_and_merges(tiny_cfg):
     assert tiny_cfg["two_tower"]["dim"] == 16
-    assert tiny_cfg["two_tower"]["temperature"] == 0.05      # default kept
+    assert tiny_cfg["two_tower"]["temperature"] == 0.05  # default kept
     assert tiny_cfg.path("processed").is_absolute()
     assert load_config()["split"]["mode"] == "temporal"
 

@@ -1,4 +1,5 @@
 """Shared fixtures. Tests never touch the GPU or the network."""
+
 from __future__ import annotations
 
 import os
@@ -23,8 +24,16 @@ TINY_OVERRIDES = {
     "split": {"min_item_users": 5, "min_history": 3, "ranker_user_frac": 0.10, "test_user_frac": 0.10},
     "ease": {"l2": 50.0, "topk_prune": 50, "max_items": 1000},
     "itemknn": {"neighbours": 50},
-    "two_tower": {"dim": 16, "id_dim": 8, "text_dim": 8, "epochs": 2, "batch_users": 128,
-                  "max_history": 50, "cold_min_interactions": 5, "device": "cpu"},
+    "two_tower": {
+        "dim": 16,
+        "id_dim": 8,
+        "text_dim": 8,
+        "epochs": 2,
+        "batch_users": 128,
+        "max_history": 50,
+        "cold_min_interactions": 5,
+        "device": "cpu",
+    },
     "candidates": {"per_source": 50},
     "ranker": {"n_estimators": 30, "num_leaves": 15, "early_stopping_rounds": 10, "candidates_per_user": 50},
     "rerank": {"top_n": 10},

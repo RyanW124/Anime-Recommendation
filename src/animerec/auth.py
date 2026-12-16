@@ -12,6 +12,7 @@ The client id comes from ``MAL_CLIENT_ID`` and the secret from ``MAL_CLIENT_SECR
 (both in ``.env``). Tokens are stored in ``data/cache/mal_token.json`` (gitignored).
 Secrets and tokens are never logged.
 """
+
 from __future__ import annotations
 
 import json
@@ -34,7 +35,7 @@ logger = logging.getLogger(__name__)
 AUTHORIZE_URL = "https://myanimelist.net/v1/oauth2/authorize"
 TOKEN_URL = "https://myanimelist.net/v1/oauth2/token"
 TOKEN_FILE = "mal_token.json"
-EXPIRY_MARGIN_SECONDS = 300          # refresh a little before the token actually expires
+EXPIRY_MARGIN_SECONDS = 300  # refresh a little before the token actually expires
 
 
 class AuthError(RuntimeError):
@@ -48,11 +49,14 @@ def new_code_verifier(length: int = 128) -> str:
     return secrets.token_urlsafe(length)[:length]
 
 
-def authorize_url(client_id: str, verifier: str, *, state: str | None = None,
-                  redirect_uri: str | None = None) -> str:
+def authorize_url(client_id: str, verifier: str, *, state: str | None = None, redirect_uri: str | None = None) -> str:
     """URL the user opens to approve access (plain PKCE: challenge == verifier)."""
-    params = {"response_type": "code", "client_id": client_id,
-              "code_challenge": verifier, "code_challenge_method": "plain"}
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "code_challenge": verifier,
+        "code_challenge_method": "plain",
+    }
     if state:
         params["state"] = state
     if redirect_uri:
@@ -60,12 +64,17 @@ def authorize_url(client_id: str, verifier: str, *, state: str | None = None,
     return f"{AUTHORIZE_URL}?{urlencode(params)}"
 
 
-def exchange_code(client_id: str, client_secret: str | None, code: str, verifier: str, *,
-                  redirect_uri: str | None = None,
-                  transport: httpx.BaseTransport | None = None) -> dict:
+def exchange_code(
+    client_id: str,
+    client_secret: str | None,
+    code: str,
+    verifier: str,
+    *,
+    redirect_uri: str | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> dict:
     """Trade an authorization code for ``{access_token, refresh_token, expires_in, ...}``."""
-    form = {"client_id": client_id, "grant_type": "authorization_code",
-            "code": code, "code_verifier": verifier}
+    form = {"client_id": client_id, "grant_type": "authorization_code", "code": code, "code_verifier": verifier}
     if client_secret:
         form["client_secret"] = client_secret
     if redirect_uri:
@@ -73,22 +82,22 @@ def exchange_code(client_id: str, client_secret: str | None, code: str, verifier
     return _token_request(form, transport)
 
 
-def refresh(client_id: str, client_secret: str | None, refresh_token: str, *,
-            transport: httpx.BaseTransport | None = None) -> dict:
+def refresh(
+    client_id: str, client_secret: str | None, refresh_token: str, *, transport: httpx.BaseTransport | None = None
+) -> dict:
     """Use a refresh token to get a new token set."""
-    form = {"client_id": client_id, "grant_type": "refresh_token",
-            "refresh_token": refresh_token}
+    form = {"client_id": client_id, "grant_type": "refresh_token", "refresh_token": refresh_token}
     if client_secret:
         form["client_secret"] = client_secret
     return _token_request(form, transport)
 
 
-def token_path(cfg: "Config") -> Path:
+def token_path(cfg: Config) -> Path:
     """``data/cache/mal_token.json`` under the configured cache dir."""
     return cfg.path("cache") / TOKEN_FILE
 
 
-def save_token(cfg: "Config", token_json: dict) -> Path:
+def save_token(cfg: Config, token_json: dict) -> Path:
     """Write the token set atomically (adds ``expires_at`` if missing). Returns the path."""
     tok = _with_expiry(dict(token_json))
     path = token_path(cfg)
@@ -104,8 +113,9 @@ def save_token(cfg: "Config", token_json: dict) -> Path:
     return path
 
 
-def load_token(cfg: "Config", *, transport: httpx.BaseTransport | None = None,
-               now: Callable[[], float] = time.time) -> str | None:
+def load_token(
+    cfg: Config, *, transport: httpx.BaseTransport | None = None, now: Callable[[], float] = time.time
+) -> str | None:
     """A valid access token, or ``None`` when there is no token (or refreshing failed).
 
     Expired tokens (or tokens within ``EXPIRY_MARGIN_SECONDS`` of expiry) are
@@ -134,8 +144,7 @@ def load_token(cfg: "Config", *, transport: httpx.BaseTransport | None = None,
     try:
         new = refresh(client_id, client_secret(), refresh_token, transport=transport)
     except (AuthError, httpx.HTTPError) as exc:
-        logger.warning("Refreshing the MAL token failed (%s); run `animerec auth` again",
-                       type(exc).__name__)
+        logger.warning("Refreshing the MAL token failed (%s); run `animerec auth` again", type(exc).__name__)
         return None
     new.setdefault("refresh_token", refresh_token)
     save_token(cfg, new)
@@ -159,8 +168,9 @@ def parse_code(pasted: str) -> str:
     return pasted
 
 
-def interactive_login(cfg: "Config", *, prompt: Callable[[str], str] = input,
-                      transport: httpx.BaseTransport | None = None) -> Path:
+def interactive_login(
+    cfg: Config, *, prompt: Callable[[str], str] = input, transport: httpx.BaseTransport | None = None
+) -> Path:
     """Run the whole PKCE flow in a terminal and save the token. Returns the token path.
 
     ``prompt`` shows a message and returns the user's answer (``input`` by default).
@@ -171,8 +181,9 @@ def interactive_login(cfg: "Config", *, prompt: Callable[[str], str] = input,
     verifier = new_code_verifier()
     state = secrets.token_urlsafe(16)
     url = authorize_url(cid, verifier, state=state)
-    answer = prompt("Open this URL in a browser, approve access, then paste the code "
-                    f"(or the whole redirect URL):\n{url}\n> ")
+    answer = prompt(
+        f"Open this URL in a browser, approve access, then paste the code (or the whole redirect URL):\n{url}\n> "
+    )
     code = parse_code(answer)
     if not code:
         raise AuthError("no authorization code given")

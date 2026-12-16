@@ -1,4 +1,5 @@
 """Unit tests for the rule-based re-ranker (animerec.rerank)."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -10,22 +11,38 @@ from animerec.data.schema import Status
 from animerec.models.base import UserHistory
 from animerec.rerank import ItemLookup, RerankConfig, franchise_entry_points, history_status, mmr_select, rerank
 
-C, W, H, D, P = (int(Status.COMPLETED), int(Status.WATCHING), int(Status.ON_HOLD), int(Status.DROPPED),
-                 int(Status.PLAN_TO_WATCH))
+C, W, H, D, P = (
+    int(Status.COMPLETED),
+    int(Status.WATCHING),
+    int(Status.ON_HOLD),
+    int(Status.DROPPED),
+    int(Status.PLAN_TO_WATCH),
+)
 N = 14
 
 
 def _items() -> pd.DataFrame:
-    return pd.DataFrame({"item_idx": np.arange(N, dtype=np.int32), "anime_id": (100 + np.arange(N)).astype(np.int32),
-                         "recommendable": True})
+    return pd.DataFrame(
+        {
+            "item_idx": np.arange(N, dtype=np.int32),
+            "anime_id": (100 + np.arange(N)).astype(np.int32),
+            "recommendable": True,
+        }
+    )
 
 
 def _anime(**overrides: dict[int, dict]) -> pd.DataFrame:
     """Catalogue: all TV, aired, safe; item 7 music, 8 rx, 9 not yet aired. ``overrides`` per item idx."""
     rows = []
     for i in range(N):
-        row = {"anime_id": 100 + i, "title": f"Show {i}", "media_type": "tv", "rating": "pg_13", "nsfw": "white",
-               "airing_status": "finished_airing"}
+        row = {
+            "anime_id": 100 + i,
+            "title": f"Show {i}",
+            "media_type": "tv",
+            "rating": "pg_13",
+            "nsfw": "white",
+            "airing_status": "finished_airing",
+        }
         if i == 7:
             row["media_type"] = "music"
         if i == 8:
@@ -39,12 +56,14 @@ def _anime(**overrides: dict[int, dict]) -> pd.DataFrame:
 
 def _franchises() -> pd.DataFrame:
     """F1: 0 -> 1 -> 2 (sequel chain). F2: 10, 11 (alternative versions, no order edges)."""
-    return pd.DataFrame({
-        "anime_id": [100, 101, 102, 110, 111],
-        "franchise_id": [1, 1, 1, 2, 2],
-        "order": [0, 1, 2, 0, 1],
-        "prequel_ids": [[], [100], [101], [], []],
-    })
+    return pd.DataFrame(
+        {
+            "anime_id": [100, 101, 102, 110, 111],
+            "franchise_id": [1, 1, 1, 2, 2],
+            "order": [0, 1, 2, 0, 1],
+            "prequel_ids": [[], [100], [101], [], []],
+        }
+    )
 
 
 def _hist(pairs: list[tuple[int, int]], scores: list[int] | None = None) -> UserHistory:
@@ -61,8 +80,15 @@ def _ranked(order: list[int], scores: list[float] | None = None) -> pd.DataFrame
 
 def _run(history, ranked, cfg=None, anime=None, franchises="default", vectors=None):
     fr = _franchises() if isinstance(franchises, str) else franchises
-    return rerank(history, ranked, _items(), anime if anime is not None else _anime(), fr, vectors,
-                  cfg or RerankConfig(top_n=20, mmr_lambda=1.0))
+    return rerank(
+        history,
+        ranked,
+        _items(),
+        anime if anime is not None else _anime(),
+        fr,
+        vectors,
+        cfg or RerankConfig(top_n=20, mmr_lambda=1.0),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -85,9 +111,10 @@ def test_ptw_shelf_size_and_filters():
     _, shelf = _run(history, ranked, RerankConfig(ptw_shelf_size=2, mmr_lambda=1.0))
     assert shelf["item_idx"].tolist() == [3, 4]
     _, shelf = _run(history, ranked, RerankConfig(ptw_shelf_size=10, mmr_lambda=1.0))
-    assert shelf["item_idx"].tolist() == [3, 4, 5]                     # nsfw 8 and unaired 9 filtered
-    _, shelf = _run(history, ranked, RerankConfig(ptw_shelf_size=10, mmr_lambda=1.0, exclude_nsfw=False,
-                                                  exclude_unaired=False))
+    assert shelf["item_idx"].tolist() == [3, 4, 5]  # nsfw 8 and unaired 9 filtered
+    _, shelf = _run(
+        history, ranked, RerankConfig(ptw_shelf_size=10, mmr_lambda=1.0, exclude_nsfw=False, exclude_unaired=False)
+    )
     assert shelf["item_idx"].tolist() == [3, 4, 5, 8, 9]
 
 
@@ -110,7 +137,7 @@ def test_nsfw_unaired_and_media_filters():
     main, _ = _run(_hist([]), ranked, RerankConfig(exclude_unaired=False, mmr_lambda=1.0))
     assert main["item_idx"].tolist() == [9, 12]
     main, _ = _run(_hist([]), ranked, RerankConfig(exclude_nsfw=False, exclude_unaired=False, mmr_lambda=1.0))
-    assert main["item_idx"].tolist() == [8, 9, 12]                     # music is never recommended
+    assert main["item_idx"].tolist() == [8, 9, 12]  # music is never recommended
 
 
 def test_nsfw_by_flag_alone_and_items_recommendable_column():
@@ -135,7 +162,7 @@ def test_sequel_gate_replaces_with_franchise_start():
     main, _ = _run(_hist([]), _ranked([2, 12], [0.9, 0.5]))
     assert main["item_idx"].tolist() == [0, 12]
     assert main["replaced_from"].tolist() == [2, -1]
-    assert main["score"].tolist() == [0.9, 0.5]                        # replacement takes the candidate's slot
+    assert main["score"].tolist() == [0.9, 0.5]  # replacement takes the candidate's slot
 
 
 def test_sequel_gate_replaces_with_next_unwatched_entry():
@@ -162,7 +189,7 @@ def test_sequel_dropped_when_prequel_not_completed_and_no_entry(prequel_status):
 def test_sequel_replacement_must_pass_filters():
     anime = _anime(i0={"rating": "rx"})
     main, _ = _run(_hist([]), _ranked([2, 12]), anime=anime)
-    assert main["item_idx"].tolist() == [12]                            # entry point 0 is NSFW -> dropped
+    assert main["item_idx"].tolist() == [12]  # entry point 0 is NSFW -> dropped
     main, _ = _run(_hist([]), _ranked([2, 12]), RerankConfig(exclude_nsfw=False, mmr_lambda=1.0), anime=anime)
     assert main["item_idx"].tolist() == [0, 12]
 
@@ -172,12 +199,14 @@ def _short_special(minutes: float, media: str = "tv_special", episodes: int = 1)
 
 
 def test_minor_entries_filtered():
-    anime = _anime(i3=_short_special(24.5),                              # recap-length TV special
-                   i4={"title": "Show 4 Recap"},                          # recap by title
-                   i5={"is_recap": True},                                 # recap by relation flag
-                   i6=_short_special(66, media="special"),                # long special: kept
-                   i12=_short_special(5, media="ova"),                    # short film: kept by default
-                   i13=_short_special(27.5, episodes=11))                 # 11 x 2.5 min chibi shorts
+    anime = _anime(
+        i3=_short_special(24.5),  # recap-length TV special
+        i4={"title": "Show 4 Recap"},  # recap by title
+        i5={"is_recap": True},  # recap by relation flag
+        i6=_short_special(66, media="special"),  # long special: kept
+        i12=_short_special(5, media="ova"),  # short film: kept by default
+        i13=_short_special(27.5, episodes=11),
+    )  # 11 x 2.5 min chibi shorts
     ranked = _ranked([3, 4, 5, 6, 12, 13])
     main, _ = _run(_hist([]), ranked, anime=anime)
     assert main["item_idx"].tolist() == [6, 12]
@@ -197,7 +226,7 @@ def test_minor_prequel_not_required_and_never_the_entry_point():
     # chain 0 -> 1 -> 2 where 1 is a recap special
     anime = _anime(i1=_short_special(24))
     main, _ = _run(_hist([(0, C)]), _ranked([2]), anime=anime)
-    assert main["item_idx"].tolist() == [2]                               # 1 is optional
+    assert main["item_idx"].tolist() == [2]  # 1 is optional
     assert main["replaced_from"].tolist() == [-1]
     # 0 is minor: the gated sequel 2 is swapped for 1, the first real entry
     anime = _anime(i0=_short_special(20, media="special"))
@@ -219,7 +248,7 @@ def test_franchise_entry_points_and_history_status():
     entry = franchise_entry_points(lookup, status)
     assert entry[lookup.franchise[2]] == 1
     assert entry[lookup.franchise[10]] == 10
-    assert entry[lookup.franchise[12]] == 12                           # singleton franchise
+    assert entry[lookup.franchise[12]] == 12  # singleton franchise
     assert not lookup.has_franchise[12] and lookup.has_franchise[0]
 
 
@@ -271,8 +300,16 @@ def test_rerank_applies_mmr_and_top_n():
 
 def test_output_columns_and_extra_columns_kept():
     main, shelf = _run(_hist([(4, P)]), _ranked([12, 4]))
-    for col in ("item_idx", "score", "sources", "anime_id", "franchise_id", "replaced_from",
-                "franchise_started", "rank"):
+    for col in (
+        "item_idx",
+        "score",
+        "sources",
+        "anime_id",
+        "franchise_id",
+        "replaced_from",
+        "franchise_started",
+        "rank",
+    ):
         assert col in main.columns
     assert main["anime_id"].tolist() == [112]
     assert list(shelf.columns) == ["item_idx", "score", "anime_id"]
@@ -295,8 +332,9 @@ def test_rerank_on_synthetic_catalogue(synthetic):
     from animerec.data.franchise import build_franchises
 
     anime = synthetic.anime
-    items = pd.DataFrame({"item_idx": np.arange(len(anime), dtype=np.int32),
-                          "anime_id": np.sort(anime["anime_id"].to_numpy())})
+    items = pd.DataFrame(
+        {"item_idx": np.arange(len(anime), dtype=np.int32), "anime_id": np.sort(anime["anime_id"].to_numpy())}
+    )
     franchises = build_franchises(synthetic.relations, anime)
     rng = np.random.default_rng(0)
     ranked = pd.DataFrame({"item_idx": rng.permutation(len(items)), "score": np.linspace(1, 0, len(items))})

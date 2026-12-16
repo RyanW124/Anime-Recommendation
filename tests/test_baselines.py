@@ -1,4 +1,5 @@
 """Popularity, item-kNN and EASE baselines: exact maths on tiny inputs + synthetic sanity check."""
+
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -19,14 +20,17 @@ CUTOFF = pd.Timestamp("2025-07-01", tz="UTC")
 # tiny hand-made data
 # ---------------------------------------------------------------------------
 # 6 users x 5 items, consumed entries (status 1/2/3); plus dropped / PTW rows that must be ignored
-X_TINY = np.array([
-    [1, 1, 0, 0, 0],
-    [1, 1, 1, 0, 0],
-    [0, 1, 1, 1, 0],
-    [0, 0, 1, 1, 0],
-    [1, 0, 0, 1, 1],
-    [1, 1, 0, 0, 1],
-], dtype=np.float64)
+X_TINY = np.array(
+    [
+        [1, 1, 0, 0, 0],
+        [1, 1, 1, 0, 0],
+        [0, 1, 1, 1, 0],
+        [0, 0, 1, 1, 0],
+        [1, 0, 0, 1, 1],
+        [1, 1, 0, 0, 1],
+    ],
+    dtype=np.float64,
+)
 
 
 def _tiny_train(n_items: int = 6, warm: np.ndarray | None = None) -> TrainData:
@@ -36,8 +40,9 @@ def _tiny_train(n_items: int = 6, warm: np.ndarray | None = None) -> TrainData:
     ignored = pd.DataFrame({"user_key": [0, 30, 50], "item_idx": [2, 0, 3], "status": [4, 6, 4], "score": [3, 0, 2]})
     inter = pd.concat([inter, ignored], ignore_index=True).astype({"status": "int8", "score": "int8"})
     counts = np.bincount(i, minlength=n_items)
-    items = pd.DataFrame({"item_idx": np.arange(n_items), "n_train": counts,
-                          "is_warm": counts > 0 if warm is None else warm})
+    items = pd.DataFrame(
+        {"item_idx": np.arange(n_items), "n_train": counts, "is_warm": counts > 0 if warm is None else warm}
+    )
     stats = pd.DataFrame({"item_idx": np.arange(n_items), "n_list": counts, "log_pop": np.log1p(counts)})
     return TrainData(interactions=inter, items=items, item_stats=stats, n_items=n_items)
 
@@ -56,11 +61,11 @@ def test_ease_matches_closed_form():
     B = model.B.toarray()
     np.testing.assert_allclose(B[:5, :5], B_direct, atol=1e-5)
     assert np.all(B[5] == 0) and np.all(B[:, 5] == 0)
-    assert model.scorable.tolist() == [True] * 5 + [False]      # item 5 has no interactions
+    assert model.scorable.tolist() == [True] * 5 + [False]  # item 5 has no interactions
     # scoring: x_u @ B for consumed items; dropped/PTW history entries ignored; cold item -inf
     h = UserHistory([0, 2, 3], [2, 1, 4], [8, 0, 3])
     s = model.score([h])
-    expected = (np.array([1, 0, 1, 0, 0.0]) @ B_direct)
+    expected = np.array([1, 0, 1, 0, 0.0]) @ B_direct
     np.testing.assert_allclose(s[0, :5], expected, atol=1e-5)
     assert s.dtype == np.float32 and np.isneginf(s[0, 5])
 
@@ -134,22 +139,33 @@ def test_most_popular_and_seasonal():
 
     # seasonal: only items started within max_age_days before the cutoff are scored
     n = 4
-    items = pd.DataFrame({"item_idx": np.arange(n), "start_ts": pd.to_datetime(
-        ["2025-03-01", "2020-01-01", "2025-06-01", "2025-09-01"], utc=True)})
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(n),
+            "start_ts": pd.to_datetime(["2025-03-01", "2020-01-01", "2025-06-01", "2025-09-01"], utc=True),
+        }
+    )
     ts = pd.to_datetime(["2025-05-01", "2025-05-02", "2025-06-10", "2024-01-01", "2025-06-15", "2025-08-01"], utc=True)
-    inter = pd.DataFrame({"user_key": [1, 2, 3, 4, 5, 6], "item_idx": [0, 0, 2, 2, 1, 3],
-                          "status": 2, "score": 0, "updated_at": ts})
+    inter = pd.DataFrame(
+        {"user_key": [1, 2, 3, 4, 5, 6], "item_idx": [0, 0, 2, 2, 1, 3], "status": 2, "score": 0, "updated_at": ts}
+    )
     stats = pd.DataFrame({"item_idx": np.arange(n), "log_pop": np.log1p([2, 1, 2, 1])})
     sp_model = SeasonalPopular(window_days=180, max_age_days=200).fit(
-        TrainData(inter, items, stats, n, meta={"cutoff": "2025-07-01"}))
+        TrainData(inter, items, stats, n, meta={"cutoff": "2025-07-01"})
+    )
     sc = sp_model.item_scores
     # item 0: 2 recent rows; item 2: 1 recent row (2024 row outside window); item 1 too old; item 3 unaired
     assert np.isneginf(sc[1]) and np.isneginf(sc[3])
     assert sc[0] > sc[2] > 0
     assert sc[0] == pytest.approx(np.log1p(2) + 1e-3 * np.log1p(2), rel=1e-6)
 
-    anime = pd.DataFrame({"anime_id": [10, 11, 12, 13], "num_list_users": [100, 5000, 10, 900],
-                          "start_date": ["2026-10", "2019-01-01", "2026-11-20", None]})
+    anime = pd.DataFrame(
+        {
+            "anime_id": [10, 11, 12, 13],
+            "num_list_users": [100, 5000, 10, 900],
+            "start_date": ["2026-10", "2019-01-01", "2026-11-20", None],
+        }
+    )
     live = SeasonalPopular.from_live(items.assign(anime_id=[10, 11, 12, 13]), anime, ref_date="2026-12-01")
     assert np.isfinite(live.item_scores[[0, 2]]).all() and np.isneginf(live.item_scores[[1, 3]]).all()
     assert live.item_scores[0] > live.item_scores[2]
@@ -162,10 +178,21 @@ def test_popularity_scores_items_without_train_rows_neg_inf():
     cold-start ranking of the popularity baselines.
     """
     n = 4
-    items = pd.DataFrame({"item_idx": np.arange(n), "start_ts": pd.to_datetime(
-        ["2025-03-01", "2025-04-01", "2025-05-01", "2025-06-01"], utc=True)})
-    inter = pd.DataFrame({"user_key": [1, 2, 3], "item_idx": [0, 0, 2], "status": 2, "score": 0,
-                          "updated_at": pd.to_datetime(["2025-05-01", "2025-05-02", "2025-06-10"], utc=True)})
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(n),
+            "start_ts": pd.to_datetime(["2025-03-01", "2025-04-01", "2025-05-01", "2025-06-01"], utc=True),
+        }
+    )
+    inter = pd.DataFrame(
+        {
+            "user_key": [1, 2, 3],
+            "item_idx": [0, 0, 2],
+            "status": 2,
+            "score": 0,
+            "updated_at": pd.to_datetime(["2025-05-01", "2025-05-02", "2025-06-10"], utc=True),
+        }
+    )
     stats = pd.DataFrame({"item_idx": np.arange(n), "n_list": [2, 0, 1, 0], "log_pop": np.log1p([2, 0, 1, 0])})
     data = TrainData(inter, items, stats, n, meta={"cutoff": "2025-07-01"})
     for model in (MostPopular().fit(data), SeasonalPopular().fit(data)):
@@ -174,12 +201,15 @@ def test_popularity_scores_items_without_train_rows_neg_inf():
         assert np.isneginf(sc[[1, 3]]).all(), model.name
 
 
-@pytest.mark.parametrize("factory", [
-    lambda: EASE(l2=2.0, topk_prune=3, device="cpu"),
-    lambda: ItemKNN(neighbours=2, shrink=1.0),
-    MostPopular,
-    lambda: SeasonalPopular(max_age_days=10_000),
-])
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: EASE(l2=2.0, topk_prune=3, device="cpu"),
+        lambda: ItemKNN(neighbours=2, shrink=1.0),
+        MostPopular,
+        lambda: SeasonalPopular(max_age_days=10_000),
+    ],
+)
 def test_save_load_roundtrip(tmp_path, factory):
     data = _tiny_train()
     data.items["start_ts"] = pd.Timestamp("2020-01-01", tz="UTC")
@@ -232,7 +262,8 @@ def make_fake_split(syn, test_frac=0.25, min_item_users=5, min_history=3, seed=0
     df = syn.raw.rename(columns={"user_id": "user_key"}).copy()
     df["item_idx"] = idx_of.reindex(df["anime_id"]).to_numpy()
     df = df[["user_key", "item_idx", "status", "score", "updated_at"]].astype(
-        {"user_key": "int32", "item_idx": "int32", "status": "int8", "score": "int8"})
+        {"user_key": "int32", "item_idx": "int32", "status": "int8", "score": "int8"}
+    )
     users = df["user_key"].unique()
     test_users = np.random.default_rng(seed).choice(users, int(len(users) * test_frac), replace=False)
     is_test = df["user_key"].isin(test_users).to_numpy()
@@ -242,30 +273,50 @@ def make_fake_split(syn, test_frac=0.25, min_item_users=5, min_history=3, seed=0
     n = len(anime)
     n_train = np.bincount(train["item_idx"], minlength=n)
     start_ts = pd.to_datetime(anime["start_date"], utc=True)
-    items = pd.DataFrame({"item_idx": np.arange(n), "anime_id": anime["anime_id"], "n_train": n_train,
-                          "is_warm": n_train >= min_item_users, "aired_before_cutoff": start_ts < CUTOFF,
-                          "recommendable": ~anime["media_type"].isin(NON_RECOMMENDABLE_MEDIA),
-                          "start_ts": start_ts})
+    items = pd.DataFrame(
+        {
+            "item_idx": np.arange(n),
+            "anime_id": anime["anime_id"],
+            "n_train": n_train,
+            "is_warm": n_train >= min_item_users,
+            "aired_before_cutoff": start_ts < CUTOFF,
+            "recommendable": ~anime["media_type"].isin(NON_RECOMMENDABLE_MEDIA),
+            "start_ts": start_ts,
+        }
+    )
     recent = train["updated_at"] >= CUTOFF - pd.Timedelta(days=180)
-    stats = pd.DataFrame({"item_idx": np.arange(n), "n_list": n_train, "log_pop": np.log1p(n_train),
-                          "recent_pop": np.log1p(np.bincount(train.loc[recent, "item_idx"], minlength=n))})
+    stats = pd.DataFrame(
+        {
+            "item_idx": np.arange(n),
+            "n_list": n_train,
+            "log_pop": np.log1p(n_train),
+            "recent_pop": np.log1p(np.bincount(train.loc[recent, "item_idx"], minlength=n)),
+        }
+    )
     scored = train[train.score > 0]
     global_mean = float(scored["score"].mean())
 
     ev = df[is_test].copy()
     sc = ev[ev.score > 0].groupby("user_key")["score"].agg(["sum", "size"])
     s = sc.reindex(ev["user_key"]).fillna(0)
-    ev["grade"] = grade(ev["score"].to_numpy(), ev["status"].to_numpy(),
-                        shrunk_user_mean(s["sum"].to_numpy(), s["size"].to_numpy(), global_mean))
+    ev["grade"] = grade(
+        ev["score"].to_numpy(),
+        ev["status"].to_numpy(),
+        shrunk_user_mean(s["sum"].to_numpy(), s["size"].to_numpy(), global_mean),
+    )
     hist_df = ev[(ev["updated_at"] < CUTOFF).to_numpy()]
     tgt = ev[(ev["updated_at"] >= CUTOFF).to_numpy() & (ev["grade"] >= 1).to_numpy()]
-    tgt = tgt[items["aired_before_cutoff"].to_numpy()[tgt["item_idx"]] & items["recommendable"].to_numpy()[tgt["item_idx"]]]
+    tgt = tgt[
+        items["aired_before_cutoff"].to_numpy()[tgt["item_idx"]] & items["recommendable"].to_numpy()[tgt["item_idx"]]
+    ]
     n_hist = hist_df.groupby("user_key").size()
     ok = set(n_hist[n_hist >= min_history].index) & set(tgt["user_key"])
     hist_df = hist_df[hist_df["user_key"].isin(ok)].sort_values(["user_key", "updated_at"])
     tgt = tgt[tgt["user_key"].isin(ok)][["user_key", "item_idx", "status", "score", "grade"]].reset_index(drop=True)
-    histories = [UserHistory(g["item_idx"].to_numpy(), g["status"].to_numpy(), g["score"].to_numpy(), user_key=int(u))
-                 for u, g in hist_df.groupby("user_key", sort=True)]
+    histories = [
+        UserHistory(g["item_idx"].to_numpy(), g["status"].to_numpy(), g["score"].to_numpy(), user_key=int(u))
+        for u, g in hist_df.groupby("user_key", sort=True)
+    ]
     meta = {"mode": "temporal", "cutoff": CUTOFF.isoformat(), "global_mean": global_mean, "n_items": n}
     return FakeSplit(items, stats, train, {"test": histories}, {"test": tgt}, meta)
 

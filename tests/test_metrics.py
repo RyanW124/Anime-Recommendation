@@ -1,4 +1,5 @@
 """Ranking metrics checked against hand-computed values."""
+
 import math
 
 import numpy as np
@@ -18,9 +19,8 @@ NEG = -np.inf
 
 
 def test_topk_order_ties_and_nan():
-    scores = np.array([[0.1, 0.5, NEG, 0.3],
-                       [np.nan, 1.0, 1.0, 0.0]], dtype=np.float32)
-    assert topk_from_scores(scores, 2).tolist() == [[1, 3], [1, 2]]      # tie 1.0/1.0 -> lower idx first
+    scores = np.array([[0.1, 0.5, NEG, 0.3], [np.nan, 1.0, 1.0, 0.0]], dtype=np.float32)
+    assert topk_from_scores(scores, 2).tolist() == [[1, 3], [1, 2]]  # tie 1.0/1.0 -> lower idx first
     assert topk_from_scores(scores, 3).tolist() == [[1, 3, 0], [1, 2, 3]]
 
 
@@ -41,9 +41,7 @@ def test_topk_padding_with_infinite_scores():
 
 
 def test_recall_hand_computed():
-    topk = np.array([[3, 1, 2],
-                     [0, 4, 5],
-                     [7, 8, 9]])
+    topk = np.array([[3, 1, 2], [0, 4, 5], [7, 8, 9]])
     relevant = [np.array([1, 5]), np.array([9]), np.array([7, 8, 1, 2])]
     # user0: 1 hit of 2 relevant -> 1/min(3,2) = 0.5; user1: 0/1; user2: 2 hits / min(3,4) = 2/3
     np.testing.assert_allclose(recall_at_k(topk, relevant, 3), [0.5, 0.0, 2 / 3])
@@ -60,10 +58,9 @@ def test_recall_ignores_padding():
 
 
 def test_ndcg_hand_computed():
-    topk = np.array([[3, 1, 2],
-                     [4, 5, 6]])
+    topk = np.array([[3, 1, 2], [4, 5, 6]])
     gains = [{1: 3.0, 2: 1.0}, {4: 1.0}]
-    dcg0 = 3.0 / math.log2(3) + 1.0 / math.log2(4)       # item 1 at rank 2, item 2 at rank 3
+    dcg0 = 3.0 / math.log2(3) + 1.0 / math.log2(4)  # item 1 at rank 2, item 2 at rank 3
     idcg0 = 3.0 / math.log2(2) + 1.0 / math.log2(3)
     out = ndcg_at_k(topk, gains, 3)
     np.testing.assert_allclose(out, [dcg0 / idcg0, 1.0])
@@ -88,10 +85,9 @@ def test_gains_from_grades():
 
 
 def test_coverage_and_popularity():
-    topk = np.array([[0, 1, 4],
-                     [1, 2, -1]])
-    assert coverage_at_k(topk, 10, 2) == pytest.approx(3 / 10)        # {0,1,2}
-    assert coverage_at_k(topk, 10, 3) == pytest.approx(4 / 10)        # {0,1,2,4}; padding ignored
+    topk = np.array([[0, 1, 4], [1, 2, -1]])
+    assert coverage_at_k(topk, 10, 2) == pytest.approx(3 / 10)  # {0,1,2}
+    assert coverage_at_k(topk, 10, 3) == pytest.approx(4 / 10)  # {0,1,2,4}; padding ignored
     log_pop = np.arange(10, dtype=float)
     assert mean_popularity_at_k(topk, log_pop, 2) == pytest.approx((0 + 1 + 1 + 2) / 4)
     assert mean_popularity_at_k(topk, log_pop, 3) == pytest.approx((0 + 1 + 4 + 1 + 2) / 5)

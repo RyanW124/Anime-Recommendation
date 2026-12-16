@@ -7,6 +7,7 @@ index, so cold items (no interactions) still have features.
 Persistence: ``save(path.npz)`` writes the arrays to ``path.npz`` and the
 vocabularies / names / standardisation stats to ``path.json`` next to it.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -22,8 +23,7 @@ import pandas as pd
 
 log = logging.getLogger(__name__)
 
-__all__ = ["ItemFeatures", "build_item_features", "embed_synopses", "CAT_FIELDS", "NUMERIC_FIELDS",
-           "PAD", "UNK"]
+__all__ = ["ItemFeatures", "build_item_features", "embed_synopses", "CAT_FIELDS", "NUMERIC_FIELDS", "PAD", "UNK"]
 
 PAD = "<pad>"
 UNK = "<unk>"
@@ -38,14 +38,14 @@ _EPISODE_BUCKETS = ((1, "1"), (6, "2-6"), (13, "7-13"), (26, "14-26"), (52, "27-
 class ItemFeatures:
     """Per-item model features. Row ``i`` is ``item_idx == i``."""
 
-    genre_idx: np.ndarray                 # int64 [n_items, max_genres], 0 = padding, vocab from 1
-    studio_idx: np.ndarray                # int64 [n_items, max_studios]
-    cat: dict[str, np.ndarray]            # int64 [n_items] per field in CAT_FIELDS (0 = unknown)
-    numeric: np.ndarray                   # float32 [n_items, n_numeric], standardised
-    text: np.ndarray                      # float32 [n_items, text_dim]; zeros when no embeddings
-    vocab: dict[str, list[str]]           # field -> index -> value ("genres", "studios", each cat field)
+    genre_idx: np.ndarray  # int64 [n_items, max_genres], 0 = padding, vocab from 1
+    studio_idx: np.ndarray  # int64 [n_items, max_studios]
+    cat: dict[str, np.ndarray]  # int64 [n_items] per field in CAT_FIELDS (0 = unknown)
+    numeric: np.ndarray  # float32 [n_items, n_numeric], standardised
+    text: np.ndarray  # float32 [n_items, text_dim]; zeros when no embeddings
+    vocab: dict[str, list[str]]  # field -> index -> value ("genres", "studios", each cat field)
     numeric_names: list[str]
-    meta: dict[str, Any] = field(default_factory=dict)   # numeric_mean / numeric_std, has_text, ...
+    meta: dict[str, Any] = field(default_factory=dict)  # numeric_mean / numeric_std, has_text, ...
 
     @property
     def n_items(self) -> int:
@@ -63,30 +63,45 @@ class ItemFeatures:
         """Write ``<path>.npz`` (arrays) and ``<path>.json`` (vocab, names, meta) atomically."""
         path_npz = Path(path_npz)
         path_npz.parent.mkdir(parents=True, exist_ok=True)
-        arrays = {"genre_idx": self.genre_idx, "studio_idx": self.studio_idx,
-                  "numeric": self.numeric, "text": self.text}
+        arrays = {
+            "genre_idx": self.genre_idx,
+            "studio_idx": self.studio_idx,
+            "numeric": self.numeric,
+            "text": self.text,
+        }
         arrays.update({f"cat__{k}": v for k, v in self.cat.items()})
         tmp = path_npz.with_name(path_npz.name + ".tmp")
         with open(tmp, "wb") as f:
             np.savez_compressed(f, **arrays)
         os.replace(tmp, path_npz)
-        sidecar = {"version": _FORMAT_VERSION, "vocab": self.vocab, "numeric_names": list(self.numeric_names),
-                   "cat_fields": list(self.cat), "meta": self.meta}
+        sidecar = {
+            "version": _FORMAT_VERSION,
+            "vocab": self.vocab,
+            "numeric_names": list(self.numeric_names),
+            "cat_fields": list(self.cat),
+            "meta": self.meta,
+        }
         json_path = _json_path(path_npz)
         tmp_json = json_path.with_name(json_path.name + ".tmp")
         tmp_json.write_text(json.dumps(sidecar, indent=1), encoding="utf-8")
         os.replace(tmp_json, json_path)
 
     @classmethod
-    def load(cls, path_npz: Path | str) -> "ItemFeatures":
+    def load(cls, path_npz: Path | str) -> ItemFeatures:
         path_npz = Path(path_npz)
         sidecar = json.loads(_json_path(path_npz).read_text(encoding="utf-8"))
         with np.load(path_npz) as z:
             cat = {k: z[f"cat__{k}"].astype(np.int64) for k in sidecar["cat_fields"]}
-            return cls(genre_idx=z["genre_idx"].astype(np.int64), studio_idx=z["studio_idx"].astype(np.int64),
-                       cat=cat, numeric=z["numeric"].astype(np.float32), text=z["text"].astype(np.float32),
-                       vocab={k: list(v) for k, v in sidecar["vocab"].items()},
-                       numeric_names=list(sidecar["numeric_names"]), meta=dict(sidecar.get("meta", {})))
+            return cls(
+                genre_idx=z["genre_idx"].astype(np.int64),
+                studio_idx=z["studio_idx"].astype(np.int64),
+                cat=cat,
+                numeric=z["numeric"].astype(np.float32),
+                text=z["text"].astype(np.float32),
+                vocab={k: list(v) for k, v in sidecar["vocab"].items()},
+                numeric_names=list(sidecar["numeric_names"]),
+                meta=dict(sidecar.get("meta", {})),
+            )
 
 
 def _json_path(path_npz: Path) -> Path:
@@ -96,6 +111,7 @@ def _json_path(path_npz: Path) -> Path:
 # ---------------------------------------------------------------------------
 # Building
 # ---------------------------------------------------------------------------
+
 
 def _align(items: pd.DataFrame, anime: pd.DataFrame) -> pd.DataFrame:
     """Catalogue rows in item_idx order (missing anime -> NaN row)."""
@@ -121,7 +137,7 @@ def _multi_hot_idx(values: pd.Series, pad: str = PAD) -> tuple[np.ndarray, list[
     n = len(values)
     lists = pd.Series([_as_list(v) for v in values], index=np.arange(n), dtype=object)
     ex = lists.explode().dropna()
-    ex = ex[~pd.Series(list(zip(ex.index, ex)), index=ex.index).duplicated()]   # unique per item
+    ex = ex[~pd.Series(list(zip(ex.index, ex, strict=True)), index=ex.index).duplicated()]  # unique per item
     if ex.empty:
         return np.zeros((n, 1), dtype=np.int64), [pad]
     freq = ex.value_counts()
@@ -176,12 +192,18 @@ def _start_year(cat: pd.DataFrame) -> pd.Series:
     if "start_date" in cat:
         from_date = pd.to_numeric(cat["start_date"].astype("string").str[:4], errors="coerce")
         year = year.astype("float64").fillna(
-            pd.Series(from_date.to_numpy(dtype="float64", na_value=np.nan), index=cat.index))
+            pd.Series(from_date.to_numpy(dtype="float64", na_value=np.nan), index=cat.index)
+        )
     return year
 
 
-def build_item_features(items: pd.DataFrame, anime: pd.DataFrame, item_stats: pd.DataFrame,
-                        text: np.ndarray | None = None, text_dim: int = 384) -> ItemFeatures:
+def build_item_features(
+    items: pd.DataFrame,
+    anime: pd.DataFrame,
+    item_stats: pd.DataFrame,
+    text: np.ndarray | None = None,
+    text_dim: int = 384,
+) -> ItemFeatures:
     """Content and as-of statistics features for every item of the split's item index.
 
     ``items`` is the split's item index (item_idx, anime_id, ...), ``anime`` the
@@ -214,14 +236,20 @@ def build_item_features(items: pd.DataFrame, anime: pd.DataFrame, item_stats: pd
 
     stats = item_stats.set_index("item_idx").reindex(np.arange(n))
     eps = pd.to_numeric(col("num_episodes"), errors="coerce")
-    raw_num = np.column_stack([
-        stats["log_pop"].to_numpy(np.float64),
-        stats["mean_score"].to_numpy(np.float64),
-        stats["completion_rate"].to_numpy(np.float64),
-        stats["drop_rate"].to_numpy(np.float64),
-        stats["recent_pop"].to_numpy(np.float64),
-        np.log1p(eps.where(eps > 0).to_numpy(np.float64)),
-    ]) if n else np.zeros((0, len(NUMERIC_FIELDS)))
+    raw_num = (
+        np.column_stack(
+            [
+                stats["log_pop"].to_numpy(np.float64),
+                stats["mean_score"].to_numpy(np.float64),
+                stats["completion_rate"].to_numpy(np.float64),
+                stats["drop_rate"].to_numpy(np.float64),
+                stats["recent_pop"].to_numpy(np.float64),
+                np.log1p(eps.where(eps > 0).to_numpy(np.float64)),
+            ]
+        )
+        if n
+        else np.zeros((0, len(NUMERIC_FIELDS)))
+    )
     numeric, mean, std = _standardize(raw_num)
 
     if text is None:
@@ -233,12 +261,30 @@ def build_item_features(items: pd.DataFrame, anime: pd.DataFrame, item_stats: pd
             raise ValueError(f"text must be [n_items={n}, d], got {text_arr.shape}")
         has_text = True
 
-    meta = {"numeric_mean": mean.tolist(), "numeric_std": std.tolist(), "has_text": has_text,
-            "anime_id_checksum": _checksum(cat_df["anime_id"].to_numpy(np.int64))}
-    log.info("item features: %d items, %d genres, %d studios, numeric %s, text %s",
-             n, len(genre_vocab) - 1, len(studio_vocab) - 1, numeric.shape, text_arr.shape)
-    return ItemFeatures(genre_idx=genre_idx, studio_idx=studio_idx, cat=cats, numeric=numeric, text=text_arr,
-                        vocab=vocab, numeric_names=list(NUMERIC_FIELDS), meta=meta)
+    meta = {
+        "numeric_mean": mean.tolist(),
+        "numeric_std": std.tolist(),
+        "has_text": has_text,
+        "anime_id_checksum": _checksum(cat_df["anime_id"].to_numpy(np.int64)),
+    }
+    log.info(
+        "item features: %d items, %d genres, %d studios, numeric %s, text %s",
+        n,
+        len(genre_vocab) - 1,
+        len(studio_vocab) - 1,
+        numeric.shape,
+        text_arr.shape,
+    )
+    return ItemFeatures(
+        genre_idx=genre_idx,
+        studio_idx=studio_idx,
+        cat=cats,
+        numeric=numeric,
+        text=text_arr,
+        vocab=vocab,
+        numeric_names=list(NUMERIC_FIELDS),
+        meta=meta,
+    )
 
 
 def _standardize(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -260,17 +306,23 @@ def _checksum(a: np.ndarray) -> str:
 # Synopsis embeddings
 # ---------------------------------------------------------------------------
 
+
 def _item_texts(items: pd.DataFrame, anime: pd.DataFrame) -> list[str]:
     cat = _align(items, anime)
     title = cat["title"].astype("string").fillna("").str.strip() if "title" in cat else pd.Series([""] * len(cat))
-    syn = (cat["synopsis"].astype("string").fillna("").str.strip() if "synopsis" in cat
-           else pd.Series([""] * len(cat)))
+    syn = cat["synopsis"].astype("string").fillna("").str.strip() if "synopsis" in cat else pd.Series([""] * len(cat))
     joined = (title + ". " + syn).where((title != "") & (syn != ""), title + syn)
     return joined.str.strip().tolist()
 
 
-def embed_synopses(items: pd.DataFrame, anime: pd.DataFrame, model_name: str, cache_path: Path | str,
-                   device: str = "cpu", batch_size: int = 256) -> np.ndarray:
+def embed_synopses(
+    items: pd.DataFrame,
+    anime: pd.DataFrame,
+    model_name: str,
+    cache_path: Path | str,
+    device: str = "cpu",
+    batch_size: int = 256,
+) -> np.ndarray:
     """``[n_items, d]`` float32 L2-normalised sentence embeddings of "title. synopsis".
 
     Uses ``sentence-transformers`` (optional dependency, imported lazily). Results
@@ -296,16 +348,25 @@ def embed_synopses(items: pd.DataFrame, anime: pd.DataFrame, model_name: str, ca
     try:
         from sentence_transformers import SentenceTransformer
     except ImportError as e:
-        raise ImportError("embed_synopses needs the optional 'sentence-transformers' package: "
-                          "pip install 'animerec[text]'") from e
+        raise ImportError(
+            "embed_synopses needs the optional 'sentence-transformers' package: pip install 'animerec[text]'"
+        ) from e
 
     has_text = np.array([bool(t) for t in texts])
     log.info("embed_synopses: encoding %d texts with %s on %s", int(has_text.sum()), model_name, device)
     model = SentenceTransformer(model_name, device=device)
-    to_encode = [t for t, h in zip(texts, has_text) if h]
+    to_encode = [t for t, h in zip(texts, has_text, strict=True) if h]
     if to_encode:
-        enc = np.asarray(model.encode(to_encode, batch_size=batch_size, show_progress_bar=False,
-                                      convert_to_numpy=True, normalize_embeddings=True), dtype=np.float32)
+        enc = np.asarray(
+            model.encode(
+                to_encode,
+                batch_size=batch_size,
+                show_progress_bar=False,
+                convert_to_numpy=True,
+                normalize_embeddings=True,
+            ),
+            dtype=np.float32,
+        )
         dim = enc.shape[1]
     else:
         enc = np.zeros((0, 0), dtype=np.float32)
@@ -318,6 +379,8 @@ def embed_synopses(items: pd.DataFrame, anime: pd.DataFrame, model_name: str, ca
     with open(tmp, "wb") as f:
         np.save(f, emb)
     os.replace(tmp, cache_path)
-    sidecar_path.write_text(json.dumps({"model_name": model_name, "text_sha256": digest,
-                                        "n_items": len(texts), "dim": dim}), encoding="utf-8")
+    sidecar_path.write_text(
+        json.dumps({"model_name": model_name, "text_sha256": digest, "n_items": len(texts), "dim": dim}),
+        encoding="utf-8",
+    )
     return emb

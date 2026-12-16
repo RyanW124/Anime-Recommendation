@@ -22,11 +22,12 @@ Conventions shared with :mod:`animerec.ranker`:
 * Every per-user quantity is computed from the history only (no targets, no
   live catalogue stats).
 """
+
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -58,16 +59,16 @@ class HistoryArrays:
     ``grade`` uses the user's shrunk mean over the scored history entries.
     """
 
-    row: np.ndarray        # int64 [n_entries]
-    item: np.ndarray       # int64 [n_entries]
-    status: np.ndarray     # int8
-    score: np.ndarray      # int8
-    pos: np.ndarray        # int64
-    recency: np.ndarray    # float32
-    grade: np.ndarray      # int8
-    lengths: np.ndarray    # int64 [n_users]
+    row: np.ndarray  # int64 [n_entries]
+    item: np.ndarray  # int64 [n_entries]
+    status: np.ndarray  # int8
+    score: np.ndarray  # int8
+    pos: np.ndarray  # int64
+    recency: np.ndarray  # float32
+    grade: np.ndarray  # int8
+    lengths: np.ndarray  # int64 [n_users]
     user_mean: np.ndarray  # float32 [n_users], shrunk mean of scored history entries
-    n_scored: np.ndarray   # int64 [n_users]
+    n_scored: np.ndarray  # int64 [n_users]
 
     @property
     def n_users(self) -> int:
@@ -98,12 +99,23 @@ def history_arrays(histories: Sequence[UserHistory], global_mean: float) -> Hist
     n_scored = np.bincount(row[scored], minlength=n_users).astype(np.int64)
     user_mean = shrunk_user_mean(sum_scores, n_scored, float(global_mean)).astype(np.float32)
     g = grade(score, status, user_mean[row]) if total else np.zeros(0, dtype=np.int8)
-    return HistoryArrays(row=row, item=item, status=status, score=score, pos=pos, recency=recency,
-                         grade=g, lengths=lengths, user_mean=user_mean, n_scored=n_scored)
+    return HistoryArrays(
+        row=row,
+        item=item,
+        status=status,
+        score=score,
+        pos=pos,
+        recency=recency,
+        grade=g,
+        lengths=lengths,
+        user_mean=user_mean,
+        n_scored=n_scored,
+    )
 
 
-def _user_item_matrix(row: np.ndarray, item: np.ndarray, values: np.ndarray, n_users: int,
-                      n_items: int) -> sp.csr_matrix:
+def _user_item_matrix(
+    row: np.ndarray, item: np.ndarray, values: np.ndarray, n_users: int, n_items: int
+) -> sp.csr_matrix:
     """Sparse [n_users, n_items] matrix; duplicate (row, item) pairs are summed."""
     m = sp.csr_matrix((values.astype(np.float32), (row, item)), shape=(n_users, n_items), dtype=np.float32)
     m.sum_duplicates()
@@ -152,9 +164,9 @@ class FranchiseIndex:
     ``members`` / ``member_ptr`` list each franchise's items sorted by order.
     """
 
-    franchise_of: np.ndarray   # int64 [n_items]
-    order: np.ndarray          # int64 [n_items] (large value if unknown)
-    prequels: sp.csr_matrix    # float32 [n_items, n_items]
+    franchise_of: np.ndarray  # int64 [n_items]
+    order: np.ndarray  # int64 [n_items] (large value if unknown)
+    prequels: sp.csr_matrix  # float32 [n_items, n_items]
     n_franchises: int
 
     def __post_init__(self) -> None:
@@ -169,10 +181,11 @@ class FranchiseIndex:
         # item -> franchise one-hot [n_items, n_franchises] (unknown items have no column)
         self.onehot = sp.csr_matrix(
             (np.ones(len(known), dtype=np.float32), (known, self.franchise_of[known])),
-            shape=(self.n_items, max(self.n_franchises, 1)))
+            shape=(self.n_items, max(self.n_franchises, 1)),
+        )
 
     @classmethod
-    def from_frames(cls, franchises: pd.DataFrame, items: pd.DataFrame) -> "FranchiseIndex":
+    def from_frames(cls, franchises: pd.DataFrame, items: pd.DataFrame) -> FranchiseIndex:
         """Build from ``franchises.parquet`` (anime_id keyed) and the split's item index."""
         n_items = int(items["item_idx"].max()) + 1 if len(items) else 0
         id_to_idx = pd.Series(items["item_idx"].to_numpy(np.int64), index=items["anime_id"].to_numpy(np.int64))
@@ -195,14 +208,17 @@ class FranchiseIndex:
             rows, cols = rows[keep], cols[keep]
         else:
             rows = cols = np.zeros(0, dtype=np.int64)
-        prequels = sp.csr_matrix((np.ones(len(rows), dtype=np.float32), (rows, cols)),
-                                 shape=(n_items, n_items))
+        prequels = sp.csr_matrix((np.ones(len(rows), dtype=np.float32), (rows, cols)), shape=(n_items, n_items))
         prequels.sum_duplicates()
         prequels.data[:] = 1.0
-        return cls(franchise_of=franchise_of, order=order, prequels=prequels,
-                   n_franchises=int(codes.max()) + 1 if len(codes) else 0)
+        return cls(
+            franchise_of=franchise_of,
+            order=order,
+            prequels=prequels,
+            n_franchises=int(codes.max()) + 1 if len(codes) else 0,
+        )
 
-    def restricted(self, keep: np.ndarray) -> "FranchiseIndex":
+    def restricted(self, keep: np.ndarray) -> FranchiseIndex:
         """The franchise structure as it was known when only items with ``keep[i]`` existed.
 
         Items not kept leave their franchise (``franchise_of = -1``), prequel edges
@@ -228,23 +244,30 @@ class FranchiseIndex:
         coo = self.prequels.tocoo()
         ok = keep[coo.row] & keep[coo.col]
         prequels = sp.csr_matrix((coo.data[ok], (coo.row[ok], coo.col[ok])), shape=self.prequels.shape)
-        return FranchiseIndex(franchise_of=franchise_of, order=order, prequels=prequels,
-                              n_franchises=self.n_franchises)
+        return FranchiseIndex(franchise_of=franchise_of, order=order, prequels=prequels, n_franchises=self.n_franchises)
 
     def to_arrays(self) -> dict[str, np.ndarray]:
         coo = self.prequels.tocoo()
-        return {"franchise_of": self.franchise_of, "order": self.order,
-                "pre_rows": coo.row.astype(np.int64), "pre_cols": coo.col.astype(np.int64),
-                "n_franchises": np.array(self.n_franchises)}
+        return {
+            "franchise_of": self.franchise_of,
+            "order": self.order,
+            "pre_rows": coo.row.astype(np.int64),
+            "pre_cols": coo.col.astype(np.int64),
+            "n_franchises": np.array(self.n_franchises),
+        }
 
     @classmethod
-    def from_arrays(cls, a: Mapping[str, np.ndarray]) -> "FranchiseIndex":
+    def from_arrays(cls, a: Mapping[str, np.ndarray]) -> FranchiseIndex:
         n_items = len(a["franchise_of"])
-        pre = sp.csr_matrix((np.ones(len(a["pre_rows"]), dtype=np.float32), (a["pre_rows"], a["pre_cols"])),
-                            shape=(n_items, n_items))
-        return cls(franchise_of=np.asarray(a["franchise_of"], dtype=np.int64),
-                   order=np.asarray(a["order"], dtype=np.int64), prequels=pre,
-                   n_franchises=int(a["n_franchises"]))
+        pre = sp.csr_matrix(
+            (np.ones(len(a["pre_rows"]), dtype=np.float32), (a["pre_rows"], a["pre_cols"])), shape=(n_items, n_items)
+        )
+        return cls(
+            franchise_of=np.asarray(a["franchise_of"], dtype=np.int64),
+            order=np.asarray(a["order"], dtype=np.int64),
+            prequels=pre,
+            n_franchises=int(a["n_franchises"]),
+        )
 
     def completed_prequels(self, completed: sp.csr_matrix, rows: np.ndarray, items: np.ndarray) -> np.ndarray:
         """Number of direct prequels of ``items[k]`` completed by user ``rows[k]``.
@@ -273,8 +296,7 @@ class FranchiseNext:
 
     name = "franchise_next"
 
-    def __init__(self, franchises: pd.DataFrame, items: pd.DataFrame,
-                 global_mean: float = DEFAULT_GLOBAL_MEAN) -> None:
+    def __init__(self, franchises: pd.DataFrame, items: pd.DataFrame, global_mean: float = DEFAULT_GLOBAL_MEAN) -> None:
         self.index = FranchiseIndex.from_frames(franchises, items)
         self.global_mean = float(global_mean)
         n = self.index.n_items
@@ -289,7 +311,7 @@ class FranchiseNext:
     def n_items(self) -> int:
         return self.index.n_items
 
-    def fit(self, data: TrainData) -> "FranchiseNext":
+    def fit(self, data: TrainData) -> FranchiseNext:
         """No learning; picks up the split's global mean for user grades."""
         self.global_mean = _resolve_global_mean(data)
         return self
@@ -364,7 +386,7 @@ class FranchiseNext:
             np.savez(f, recommendable=self.recommendable, global_mean=np.array(self.global_mean), **arrays)
 
     @classmethod
-    def load(cls, path: str) -> "FranchiseNext":
+    def load(cls, path: str) -> FranchiseNext:
         with np.load(path) as a:
             arrays = {k: a[k] for k in a.files}
         obj = cls.__new__(cls)
@@ -443,8 +465,13 @@ class ContentSimilarity:
 
     name = "content"
 
-    def __init__(self, features=None, item_vectors: np.ndarray | None = None,
-                 global_mean: float = DEFAULT_GLOBAL_MEAN, batch_size: int = 1024) -> None:
+    def __init__(
+        self,
+        features=None,
+        item_vectors: np.ndarray | None = None,
+        global_mean: float = DEFAULT_GLOBAL_MEAN,
+        batch_size: int = 1024,
+    ) -> None:
         if item_vectors is not None:
             self.vectors: sp.csr_matrix | np.ndarray = _row_normalize(np.asarray(item_vectors, dtype=np.float32))
         elif features is not None:
@@ -458,7 +485,7 @@ class ContentSimilarity:
     def n_items(self) -> int:
         return int(self.vectors.shape[0])
 
-    def fit(self, data: TrainData) -> "ContentSimilarity":
+    def fit(self, data: TrainData) -> ContentSimilarity:
         """No learning; picks up the split's global mean for user grades."""
         self.global_mean = _resolve_global_mean(data)
         return self
@@ -466,25 +493,26 @@ class ContentSimilarity:
     def score(self, histories: list[UserHistory]) -> np.ndarray:
         out = np.zeros((len(histories), self.n_items), dtype=np.float32)
         for start in range(0, len(histories), self.batch_size):
-            batch = histories[start:start + self.batch_size]
+            batch = histories[start : start + self.batch_size]
             h = history_arrays(batch, self.global_mean)
             w = _user_item_matrix(h.row, h.item, profile_weights(h), len(batch), self.n_items)
-            out[start:start + len(batch)] = _profile_cosine(w, self.vectors)
+            out[start : start + len(batch)] = _profile_cosine(w, self.vectors)
         return out
 
     def save(self, path: str) -> None:
         payload: dict[str, np.ndarray] = {"global_mean": np.array(self.global_mean)}
         if sp.issparse(self.vectors):
             v = self.vectors.tocsr()
-            payload.update(kind=np.array("sparse"), data=v.data, indices=v.indices, indptr=v.indptr,
-                           shape=np.array(v.shape))
+            payload.update(
+                kind=np.array("sparse"), data=v.data, indices=v.indices, indptr=v.indptr, shape=np.array(v.shape)
+            )
         else:
             payload.update(kind=np.array("dense"), dense=self.vectors)
         with open(path, "wb") as f:
             np.savez(f, **payload)
 
     @classmethod
-    def load(cls, path: str) -> "ContentSimilarity":
+    def load(cls, path: str) -> ContentSimilarity:
         with np.load(path) as a:
             obj = cls.__new__(cls)
             if str(a["kind"]) == "sparse":
@@ -520,8 +548,13 @@ def _top_k(scores: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray, np.ndarr
     return rows[finite], items[finite].astype(np.int64), vals[finite].astype(np.float32), ranks[finite]
 
 
-def generate_candidates(histories: list[UserHistory], sources: dict[str, Recommender], per_source: int,
-                        mask: np.ndarray | None = None, batch_size: int = 1024) -> pd.DataFrame:
+def generate_candidates(
+    histories: list[UserHistory],
+    sources: dict[str, Recommender],
+    per_source: int,
+    mask: np.ndarray | None = None,
+    batch_size: int = 1024,
+) -> pd.DataFrame:
     """Union of every source's top ``per_source`` items per user.
 
     History items and items where ``mask`` (bool [n_items], True = not allowed)
@@ -541,12 +574,13 @@ def generate_candidates(histories: list[UserHistory], sources: dict[str, Recomme
     user_keys = np.fromiter((h.user_key for h in histories), dtype=np.int64, count=len(histories))
 
     for start in range(0, len(histories), batch_size):
-        batch = histories[start:start + batch_size]
+        batch = histories[start : start + batch_size]
         n_b = len(batch)
         lens = np.fromiter((len(h) for h in batch), dtype=np.int64, count=n_b)
         h_rows = np.repeat(np.arange(n_b), lens)
-        h_items = (np.concatenate([h.item_idx for h in batch]).astype(np.int64)
-                   if lens.sum() else np.zeros(0, dtype=np.int64))
+        h_items = (
+            np.concatenate([h.item_idx for h in batch]).astype(np.int64) if lens.sum() else np.zeros(0, dtype=np.int64)
+        )
         per: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         n_items = None
         for s in names:
@@ -586,10 +620,16 @@ def generate_candidates(histories: list[UserHistory], sources: dict[str, Recomme
     for s in names:
         dtypes[f"{s}_score"] = np.float32
         dtypes[f"{s}_rank"] = np.int32
-    frame = pd.DataFrame({c: (np.concatenate(v) if v else np.zeros(0, dtype=dtypes[c])).astype(dtypes[c])
-                          for c, v in cols.items()})
-    logger.info("candidates: %d users, %d candidates (%.1f per user) from %s", len(histories), len(frame),
-                len(frame) / max(len(histories), 1), names)
+    frame = pd.DataFrame(
+        {c: (np.concatenate(v) if v else np.zeros(0, dtype=dtypes[c])).astype(dtypes[c]) for c, v in cols.items()}
+    )
+    logger.info(
+        "candidates: %d users, %d candidates (%.1f per user) from %s",
+        len(histories),
+        len(frame),
+        len(frame) / max(len(histories), 1),
+        names,
+    )
     return frame
 
 
@@ -610,8 +650,13 @@ def candidate_recall(cands: pd.DataFrame, targets: pd.DataFrame, histories: Sequ
     keys = np.fromiter((h.user_key for h in histories), dtype=np.int64, count=len(histories))
     tg = targets[targets["user_key"].isin(keys)][["user_key", "item_idx"]].drop_duplicates()
     names = candidate_sources(cands)
-    result: dict = {"n_users": 0, "avg_candidates": float(len(cands) / max(len(histories), 1)),
-                    "union": float("nan"), "sources": {}, "marginal": {}}
+    result: dict = {
+        "n_users": 0,
+        "avg_candidates": float(len(cands) / max(len(histories), 1)),
+        "union": float("nan"),
+        "sources": {},
+        "marginal": {},
+    }
     if tg.empty:
         return result
     flags = cands[["user_key", "item_idx"]].copy()
@@ -638,4 +683,3 @@ def candidate_recall(cands: pd.DataFrame, targets: pd.DataFrame, histories: Sequ
                 others |= hit[o]
         result["marginal"][s] = result["union"] - recall(others)
     return result
-

@@ -1,4 +1,5 @@
 """Tests for animerec.data.splits: fold construction, leakage properties, item stats."""
+
 from __future__ import annotations
 
 import shutil
@@ -14,7 +15,6 @@ from animerec.data.schema import NON_RECOMMENDABLE_MEDIA, grade, shrunk_user_mea
 from animerec.data.splits import Split, build_split, compute_item_stats, load_split
 from animerec.data.synthetic import write_synthetic
 from animerec.models.base import TrainData, UserHistory
-
 from conftest import TINY, TINY_OVERRIDES
 
 T = pd.Timestamp("2025-07-01", tz="UTC")
@@ -50,8 +50,9 @@ def _user_means(inter: pd.DataFrame, global_mean: float) -> pd.Series:
     """Shrunk mean over all of each user's scored entries (the label definition)."""
     sc = inter.assign(s=inter["score"].astype(float), n=(inter["score"] > 0).astype(float))
     agg = sc.groupby("user_key")[["s", "n"]].sum()
-    return pd.Series(shrunk_user_mean(agg["s"].to_numpy(), agg["n"].to_numpy(), global_mean).astype(np.float32),
-                     index=agg.index)
+    return pd.Series(
+        shrunk_user_mean(agg["s"].to_numpy(), agg["n"].to_numpy(), global_mean).astype(np.float32), index=agg.index
+    )
 
 
 def _with_item_idx(df: pd.DataFrame, split: Split) -> pd.DataFrame:
@@ -62,10 +63,18 @@ def _with_item_idx(df: pd.DataFrame, split: Split) -> pd.DataFrame:
 # Item index
 # ---------------------------------------------------------------------------
 
+
 def test_item_index_covers_catalogue(base):
     items, anime = base["split"].items, base["anime"]
-    assert list(items.columns) == ["item_idx", "anime_id", "n_train", "is_warm", "aired_before_cutoff",
-                                   "recommendable", "start_ts"]
+    assert list(items.columns) == [
+        "item_idx",
+        "anime_id",
+        "n_train",
+        "is_warm",
+        "aired_before_cutoff",
+        "recommendable",
+        "start_ts",
+    ]
     assert items["item_idx"].tolist() == list(range(len(anime)))
     assert items["anime_id"].tolist() == sorted(anime["anime_id"].tolist())
     assert str(items["start_ts"].dtype) == "datetime64[us, UTC]"
@@ -89,6 +98,7 @@ def test_warm_flags_and_counts_from_train(base):
 # ---------------------------------------------------------------------------
 # Leakage properties of the temporal split
 # ---------------------------------------------------------------------------
+
 
 def test_folds_are_disjoint(base):
     split = base["split"]
@@ -139,8 +149,10 @@ def test_targets_are_post_cutoff_positives_on_eligible_items(base):
         # every eligible post-cutoff positive of these users is a target (nothing silently lost)
         post = inter[inter["user_key"].isin(tgt["user_key"].unique()) & (inter["updated_at"] >= T)]
         post_g = grade(post["score"].to_numpy(), post["status"].to_numpy(), um.loc[post["user_key"]].to_numpy())
-        ok = items.loc[post["item_idx"], "aired_before_cutoff"].to_numpy() & items.loc[
-            post["item_idx"], "recommendable"].to_numpy()
+        ok = (
+            items.loc[post["item_idx"], "aired_before_cutoff"].to_numpy()
+            & items.loc[post["item_idx"], "recommendable"].to_numpy()
+        )
         assert int(((post_g >= 1) & ok).sum()) == len(tgt)
 
 
@@ -165,8 +177,17 @@ def test_item_stats_from_train_rows_only(base):
     split = base["split"]
     expected = compute_item_stats(split.train(), split.n_items, T)
     pd.testing.assert_frame_equal(split.item_stats, expected)
-    assert list(split.item_stats.columns) == ["item_idx", "n_list", "n_scored", "mean_score", "completion_rate",
-                                              "drop_rate", "ptw_rate", "log_pop", "recent_pop"]
+    assert list(split.item_stats.columns) == [
+        "item_idx",
+        "n_list",
+        "n_scored",
+        "mean_score",
+        "completion_rate",
+        "drop_rate",
+        "ptw_rate",
+        "log_pop",
+        "recent_pop",
+    ]
 
 
 def test_eval_and_future_data_cannot_change_training_inputs(base, tmp_path):
@@ -231,8 +252,18 @@ def test_load_split_roundtrip(base):
     assert isinstance(td, TrainData) and td.n_items == split.n_items
     assert list(td.interactions.columns) == ["user_key", "item_idx", "status", "score", "updated_at"]
     assert td.meta["global_mean"] == split.meta["global_mean"]
-    for key in ("mode", "cutoff", "seed", "global_mean", "n_items", "n_train_users", "n_ranker_users",
-                "n_test_users", "cold_seasons", "created_at"):
+    for key in (
+        "mode",
+        "cutoff",
+        "seed",
+        "global_mean",
+        "n_items",
+        "n_train_users",
+        "n_ranker_users",
+        "n_test_users",
+        "cold_seasons",
+        "created_at",
+    ):
         assert key in loaded.meta
     with pytest.raises(ValueError):
         loaded.histories("train")
@@ -243,6 +274,7 @@ def test_load_split_roundtrip(base):
 # ---------------------------------------------------------------------------
 # Cold seasons and random mode
 # ---------------------------------------------------------------------------
+
 
 def test_cold_seasons(base):
     cfg, warm = base["cfg"], base["split"]
@@ -276,15 +308,29 @@ def test_cold_split_refuses_to_overwrite_main_split(base):
 def test_parse_start_period_partial_dates():
     from animerec.data.splits import parse_start_period
 
-    anime = pd.DataFrame({"start_date": ["2025-03-04", "2025", "2025-04", None, None],
-                          "start_year": [2025, 2025, 2025, 2025, 2024],
-                          "start_season": ["winter", None, "spring", "summer", None]})
+    anime = pd.DataFrame(
+        {
+            "start_date": ["2025-03-04", "2025", "2025-04", None, None],
+            "start_year": [2025, 2025, 2025, 2025, 2024],
+            "start_season": ["winter", None, "spring", "summer", None],
+        }
+    )
     start, end = parse_start_period(anime)
     utc = lambda s: pd.Timestamp(s, tz="UTC")  # noqa: E731
-    assert start.tolist() == [utc("2025-03-04"), utc("2025-01-01"), utc("2025-04-01"), utc("2025-07-01"),
-                              utc("2024-01-01")]
-    assert end.tolist() == [utc("2025-03-04"), utc("2026-01-01"), utc("2025-05-01"), utc("2025-10-01"),
-                            utc("2025-01-01")]
+    assert start.tolist() == [
+        utc("2025-03-04"),
+        utc("2025-01-01"),
+        utc("2025-04-01"),
+        utc("2025-07-01"),
+        utc("2024-01-01"),
+    ]
+    assert end.tolist() == [
+        utc("2025-03-04"),
+        utc("2026-01-01"),
+        utc("2025-05-01"),
+        utc("2025-10-01"),
+        utc("2025-01-01"),
+    ]
 
 
 def test_partial_start_date_containing_cutoff_is_not_aired(base, tmp_path):
@@ -303,9 +349,9 @@ def test_partial_start_date_containing_cutoff_is_not_aired(base, tmp_path):
     split = build_split(_cfg(root))
     aired = split.items.set_index("anime_id")["aired_before_cutoff"]
     n_train = split.items.set_index("anime_id")["n_train"]
-    assert not aired[amb_unlisted]                          # unknown whether it had aired: not eligible
-    assert aired[amb_listed] == (n_train[amb_listed] > 0)   # pre-T train rows prove it existed
-    assert aired[whole_year_before]                         # the whole period lies before T
+    assert not aired[amb_unlisted]  # unknown whether it had aired: not eligible
+    assert aired[amb_listed] == (n_train[amb_listed] > 0)  # pre-T train rows prove it existed
+    assert aired[whole_year_before]  # the whole period lies before T
     cold = build_split(_cfg(root), cold_seasons=4)
     cold_ids = set(cold.items.loc[cold.meta["cold_items"], "anime_id"])
     assert amb_unlisted not in cold_ids and amb_listed not in cold_ids
@@ -324,7 +370,7 @@ def test_random_mode_without_timestamps(base, tmp_path):
     inter = _with_item_idx(inter, split)
     train = split.train()
     train_users = train["user_key"].unique()
-    assert len(train) == int(inter["user_key"].isin(train_users).sum())      # all train-user rows
+    assert len(train) == int(inter["user_key"].isin(train_users).sum())  # all train-user rows
     for fold in ("ranker", "test"):
         tgt, hist = split.targets(fold), split.history_frame(fold)
         assert (tgt["grade"] >= 1).all()
@@ -351,18 +397,25 @@ def test_random_mode_without_timestamps(base, tmp_path):
 # compute_item_stats unit test
 # ---------------------------------------------------------------------------
 
+
 def test_compute_item_stats_values():
     ts = pd.to_datetime(["2025-06-01", "2025-06-15", "2024-01-01", None, "2025-06-20"], utc=True)
-    train = pd.DataFrame({"user_key": [0, 1, 2, 3, 4], "item_idx": [0, 0, 0, 1, 1],
-                          "status": np.array([2, 4, 6, 2, 2], np.int8), "score": np.array([10, 2, 0, 8, 0], np.int8),
-                          "updated_at": ts})
+    train = pd.DataFrame(
+        {
+            "user_key": [0, 1, 2, 3, 4],
+            "item_idx": [0, 0, 0, 1, 1],
+            "status": np.array([2, 4, 6, 2, 2], np.int8),
+            "score": np.array([10, 2, 0, 8, 0], np.int8),
+            "updated_at": ts,
+        }
+    )
     st = compute_item_stats(train, 3, T, shrink=10.0)
     gm = (10 + 2 + 8) / 3
     assert st["n_list"].tolist() == [3, 2, 0] and st["n_scored"].tolist() == [2, 1, 0]
     assert np.isclose(st.loc[0, "mean_score"], (12 + 10 * gm) / 12)
-    assert np.isclose(st.loc[2, "mean_score"], gm)                     # no data -> global mean
+    assert np.isclose(st.loc[2, "mean_score"], gm)  # no data -> global mean
     assert np.allclose(st["completion_rate"], [1 / 3, 1.0, 0.0])
     assert np.allclose(st["drop_rate"], [1 / 3, 0, 0]) and np.allclose(st["ptw_rate"], [1 / 3, 0, 0])
     assert np.allclose(st["log_pop"], np.log1p([3, 2, 0]))
-    assert np.allclose(st["recent_pop"], np.log1p([2, 1, 0]))          # 2024 and null rows are not recent
+    assert np.allclose(st["recent_pop"], np.log1p([2, 1, 0]))  # 2024 and null rows are not recent
     assert np.allclose(compute_item_stats(train, 3, None)["recent_pop"], 0)
