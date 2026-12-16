@@ -142,6 +142,40 @@ animerec recommend <username>                  # 12. recommendations for a MAL u
 stages with a warning: with only the catalogue it serves seasonal popularity, and with the
 ranker missing it fuses the sources by reciprocal rank.
 
+### Results on the 2026-02 dump
+
+These numbers come from the default config: 300k sampled users and a cutoff at 2025-07-01.
+The train/ranker/test groups have 205,082 / 9,810 / 4,947 users. The test labels are the
+4,947 test users' watching and completed entries after the cutoff, graded by score (see
+`schema.grade`). Run on an RTX 5070.
+
+| Model | recall@20 | NDCG@20 | recall@100 | recall@300 | coverage@20 |
+|---|---|---|---|---|---|
+| most_popular | 0.122 | 0.090 | 0.237 | 0.412 | 0.014 |
+| seasonal_popular | 0.134 | 0.101 | 0.216 | 0.280 | 0.005 |
+| itemknn | 0.145 | 0.108 | 0.323 | 0.519 | 0.100 |
+| ease | 0.210 | 0.158 | 0.394 | 0.579 | 0.166 |
+| two_tower | 0.204 | 0.157 | 0.405 | 0.610 | 0.133 |
+| content | 0.029 | 0.020 | 0.079 | 0.166 | 0.141 |
+| franchise_next | 0.064 | 0.046 | 0.095 | 0.098 | 0.137 |
+| **ranked** (full pipeline) | **0.403** | **0.341** | **0.621** | **0.773** | 0.082 |
+
+- **Why the ranker roughly doubles EASE:** its strongest features are pre-cutoff recent
+  popularity and mean score. These are computed only from train rows dated before the cutoff
+  (`item_stats`), and unaired shows are masked out, so they don't leak future data. They add
+  the "what's airing and trending" signal that the ID-based sources lack.
+- **Cold start** (`evaluate --cold-seasons 4`: 939 shows hidden, 704 scorable): recall@20 on
+  cold shows is 0.267 for the ranked pipeline, 0.163 for content and 0.079 for the two-tower.
+  The ID-based models score 0. The two-tower's show tower is weaker on unseen shows than plain
+  content similarity, and raising `id_dropout` from 0.5 to 0.8 didn't change that (0.078).
+- **Timings:**
+  - build-split: 17 s
+  - embed-text on CPU: 2.5 min
+  - EASE on CPU: 21 s
+  - two-tower: about 35 s per epoch, early-stopped at epoch 9
+  - train-ranker: 80 s, with a peak of 7 GB of RAM
+  - full evaluate: 35 s
+
 ## Tests
 
 ```bash
