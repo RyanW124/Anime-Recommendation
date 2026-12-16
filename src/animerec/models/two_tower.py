@@ -91,7 +91,14 @@ DEFAULTS: dict[str, Any] = {
     "val_k": 100,
     "val_max_users": 5000,     # deterministic subsample of the validation users
     "score_batch": 1024,       # users per scoring batch
+    "stats_mode": "raw",       # interaction-stat inputs: raw | masked (hidden whenever the ID is) | none
 }
+
+#: Numeric item features derived from train interactions. A cold item always has the
+#: "no interactions" values for these, so ``stats_mode = "masked"`` hides them together
+#: with the ID embedding (DropoutNet over every interaction-derived input).
+STAT_FIELDS = frozenset({"log_pop", "mean_score", "completion_rate", "drop_rate", "recent_pop"})
+STATS_MODES = ("raw", "masked", "none")
 
 # Finite fill for masked logits: an all-masked row then gives zero loss and zero
 # gradient instead of NaN (|logits| <= 1 / temperature since vectors are unit-norm).
@@ -252,6 +259,8 @@ class ItemTower(nn.Module):
             self.studio_bag.weight[0].zero_()
         # True where the item's ID embedding is used (warm items); saved with the weights.
         self.register_buffer("id_active", torch.zeros(arch.n_items, dtype=torch.bool))
+        self.stats_mode = "raw"
+        self._has_stats = False
 
     def set_features(self, features: "ItemFeatures") -> None:
         """Load the catalogue's feature arrays as (non-persistent) device buffers."""
@@ -284,6 +293,11 @@ class ItemTower(nn.Module):
         if text.shape[1] != arch.text_dim:
             raise ValueError(f"text features have {text.shape[1]} dims, model expects {arch.text_dim}")
         device = self.id_emb.weight.device
+        names = list(getattr(features, "numeric_names", None) or [])
+        stat_col = np.array([n in STAT_FIELDS for n in names], dtype=bool) if len(names) == arch.n_numeric \
+            else np.zeros(arch.n_numeric, dtype=bool)
+        self.register_buffer("stat_col", torch.from_numpy(stat_col).to(device), persistent=False)
+        self._has_stats = bool(stat_col.any())
         for name, t in (("genre_idx", idx(features.genre_idx, arch.genre_vocab, "genres")),
                         ("studio_idx", idx(features.studio_idx, arch.studio_vocab, "studios")),
                         ("cat_idx", cat_t), ("numeric", torch.from_numpy(numeric)),
@@ -296,7 +310,12 @@ class ItemTower(nn.Module):
         parts = [self.id_emb.weight * keep.unsqueeze(1).to(self.id_emb.weight.dtype),
                  self.genre_bag(self.genre_idx), self.studio_bag(self.studio_idx)]
         parts += [emb(self.cat_idx[:, j]) for j, emb in enumerate(self.cat_embs)]
-        parts.append(self.numeric)
+        numeric = self.numeric
+        if self.stats_mode != "raw" and self._has_stats:
+            # standardized 0 = the column mean, i.e. "unknown"
+            hide = torch.ones_like(keep) if self.stats_mode == "none" else ~keep
+            numeric = numeric.masked_fill(hide.unsqueeze(1) & self.stat_col.unsqueeze(0), 0.0)
+        parts.append(numeric)
         if self.text_proj is not None:
             parts.append(self.text_proj(self.text))
         return F.normalize(self.mlp(torch.cat(parts, dim=1)), dim=-1)
@@ -453,6 +472,9 @@ class TwoTowerRecommender:
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(int(c["seed"]))
             self.model = TwoTower(self.arch, dim, id_dim, feat_dim, cat_dim, hidden, float(c["dropout"]))
+        if c["stats_mode"] not in STATS_MODES:
+            raise ValueError(f"stats_mode must be one of {STATS_MODES}, got {c['stats_mode']!r}")
+        self.model.item_tower.stats_mode = str(c["stats_mode"])
         self.model.to(self.device)
         self.model.item_tower.set_features(features)
         self.model.eval()

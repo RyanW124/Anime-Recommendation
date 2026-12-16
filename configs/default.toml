@@ -68,6 +68,7 @@ target_frac = 0.2                # fraction of a train user's positives used as 
 cold_min_interactions = 20       # serving: items below this use content only (ID part zeroed)
 text_model = "sentence-transformers/all-MiniLM-L6-v2"
 device = "auto"                  # auto | cpu | cuda
+stats_mode = "none"              # hide interaction stats (popularity, mean score, rates) from the item tower: cold-start recall@20 0.079 -> 0.206
 
 [candidates]
 per_source = 300

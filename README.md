@@ -155,19 +155,27 @@ The train/ranker/test groups have 205,082 / 9,810 / 4,947 users. The test labels
 | seasonal_popular | 0.134 | 0.101 | 0.216 | 0.280 | 0.005 |
 | itemknn | 0.145 | 0.108 | 0.323 | 0.519 | 0.100 |
 | ease | 0.210 | 0.158 | 0.394 | 0.579 | 0.166 |
-| two_tower | 0.204 | 0.157 | 0.405 | 0.610 | 0.133 |
+| two_tower | 0.200 | 0.151 | 0.396 | 0.598 | 0.129 |
 | content | 0.029 | 0.020 | 0.079 | 0.166 | 0.141 |
 | franchise_next | 0.064 | 0.046 | 0.095 | 0.098 | 0.137 |
-| **ranked** (full pipeline) | **0.403** | **0.341** | **0.621** | **0.773** | 0.082 |
+| **ranked** (full pipeline) | **0.405** | **0.342** | **0.621** | **0.770** | 0.086 |
 
 - **Why the ranker roughly doubles EASE:** its strongest features are pre-cutoff recent
   popularity and mean score. These are computed only from train rows dated before the cutoff
   (`item_stats`), and unaired shows are masked out, so they don't leak future data. They add
   the "what's airing and trending" signal that the ID-based sources lack.
 - **Cold start** (`evaluate --cold-seasons 4`: 939 shows hidden, 704 scorable): recall@20 on
-  cold shows is 0.267 for the ranked pipeline, 0.163 for content and 0.079 for the two-tower.
-  The ID-based models score 0. The two-tower's show tower is weaker on unseen shows than plain
-  content similarity, and raising `id_dropout` from 0.5 to 0.8 didn't change that (0.078).
+  cold shows is 0.287 for the ranked pipeline, 0.206 for the two-tower and 0.163 for content.
+  The ID-based models score 0.
+- **`[two_tower] stats_mode = "none"`:** with the default `raw`, the show tower also received
+  the train-interaction stats (`log_pop`, `mean_score`, completion and drop rates,
+  `recent_pop`). A new show always has the "no interactions" values, which the tower learned to
+  mean "never watched", so its cold recall@20 was only 0.079. Raising `id_dropout` to 0.8
+  didn't help (0.078). Hiding the stats gives 0.206: `masked`, which hides them only together
+  with the ID, gives 0.195. The cost is a small drop on known shows (two-tower warm recall@20
+  went from 0.204 to 0.200). The ranker still uses these stats as its own features. In the
+  full pipeline, warm recall@20 went from 0.403 to 0.405 and cold recall@20 from 0.267 to
+  0.287.
 - **Timings:**
   - build-split: 17 s
   - embed-text on CPU: 2.5 min

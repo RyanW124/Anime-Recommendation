@@ -242,6 +242,39 @@ def test_id_dropout_zeros_ids(data: Data):
     assert (tower.id_emb.weight.grad[keep].abs().sum(1) > 0).all()
 
 
+@pytest.mark.parametrize("mode", ["raw", "masked", "none"])
+def test_stats_mode_hides_interaction_stats(data: Data, mode: str):
+    rec = TwoTowerRecommender(dict(TT_CFG, stats_mode=mode), data.features)
+    n_train = data.train.items["n_train"].to_numpy().copy()
+    n_train[:10] = 0
+    rec.set_cold_items(n_train)
+    cold = n_train < TT_CFG["cold_min_interactions"]
+    tower = rec.model.item_tower
+    col = data.features.numeric_names.index("log_pop")
+    with torch.no_grad():
+        before = tower(None).clone()
+        tower.numeric[:, col] += 3.0                     # perturb the interaction stat only
+        after = tower(None)
+        tower.numeric[:, col] -= 3.0
+    cold_t = torch.from_numpy(cold)
+    cold_same = torch.allclose(before[cold_t], after[cold_t])
+    warm_same = torch.allclose(before[~cold_t], after[~cold_t])
+    assert cold_same == (mode in ("masked", "none"))
+    assert warm_same == (mode == "none")
+    # log_episodes is not an interaction stat: never hidden
+    ep = data.features.numeric_names.index("log_episodes")
+    with torch.no_grad():
+        tower.numeric[:, ep] += 3.0
+        moved = tower(None)
+        tower.numeric[:, ep] -= 3.0
+    assert not torch.allclose(before[cold_t], moved[cold_t])
+
+
+def test_stats_mode_rejects_unknown(data: Data):
+    with pytest.raises(ValueError, match="stats_mode"):
+        TwoTowerRecommender(dict(TT_CFG, stats_mode="bogus"), data.features)
+
+
 def test_loss_decreases_and_early_stopping_log(trained: TwoTowerRecommender):
     losses = [r["loss"] for r in trained.history_]
     assert len(losses) >= 3 and losses[-1] < losses[0]
