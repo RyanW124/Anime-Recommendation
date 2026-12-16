@@ -10,7 +10,8 @@ artifacts = "artifacts"
 
 [ingest]
 # Mapping from the raw dump's columns to the canonical schema (animerec.data.schema).
-# Run `animerec inspect-raw <file>` first and fill these in for the real dump.
+# Preset for the dousitekounarundarou 2026-02 dump; for another dump run
+# `animerec inspect-raw <file>` and override these in your own config.
 source = "data/raw/dousite/ulist_anime.parquet"   # Kaggle dousitekounarundarou 2026-02 dump
 format = "parquet"               # parquet | csv
 user_col = "username"
