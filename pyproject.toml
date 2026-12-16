@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "animerec"
+version = "0.2.0"
+description = "Multi-stage MyAnimeList recommender: EASE + two-tower retrieval, LightGBM ranking, rule-based re-ranking"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "pandas",
+    "pyarrow",
+    "duckdb",
+    "scipy",
+    "scikit-learn",  # not imported directly; required by lightgbm.LGBMRanker
+    "lightgbm",
+    "torch",
+    "httpx",
+    "python-dotenv",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+text = ["sentence-transformers"]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+animerec = "animerec.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -m 'not network'"
+markers = [
+    "network: test makes real MAL API calls (deselected by default)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["animerec"]
+
+[tool.ruff.format]
+quote-style = "double"

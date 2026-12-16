@@ -1,0 +1,105 @@
+# Default configuration. Override with `--config path.toml` (merged over this file).
+# All paths are relative to the project root.
+
+[paths]
+raw = "data/raw"
+processed = "data/processed"
+cache = "data/cache"            # MAL API response cache (SQLite)
+split = "data/processed/split"
+artifacts = "artifacts"
+
+[ingest]
+# Mapping from the raw dump's columns to the canonical schema (animerec.data.schema).
+# Preset for the dousitekounarundarou 2026-02 dump; for another dump run
+# `animerec inspect-raw <file>` and override these in your own config.
+source = "data/raw/dousite/ulist_anime.parquet"   # Kaggle dousitekounarundarou 2026-02 dump
+format = "parquet"               # parquet | csv
+user_col = "username"
+anime_col = "anime_id"
+score_col = "score"
+status_col = "status"
+updated_col = "updated_at"       # "" if the dump has no timestamps
+watched_col = "num_watched_episodes"  # "" if absent
+username_source = ""             # optional profile file holding usernames (not needed for training)
+username_user_col = ""
+username_col = ""
+# Raw status value -> canonical code (1 watching, 2 completed, 3 on_hold, 4 dropped, 6 plan_to_watch).
+# Keys are strings so both numeric and text encodings work.
+status_map = { "1" = 1, "2" = 2, "3" = 3, "4" = 4, "6" = 6, "watching" = 1, "completed" = 2, "on_hold" = 3, "dropped" = 4, "plan_to_watch" = 6 }
+min_user_entries = 10            # drop users with fewer list entries
+max_user_entries = 5000          # drop bots / mass-import accounts
+sample_users = 300000            # keep at most this many users (deterministic hash sample); 0 = all
+seed = 42
+
+[split]
+mode = "temporal"                # temporal (needs updated_at) | random
+cutoff = "2025-07-01"            # global cutoff T (temporal mode)
+ranker_user_frac = 0.20
+test_user_frac = 0.10
+random_holdout_frac = 0.2        # random mode: fraction of each eval user's positives held out
+min_history = 5                  # eval users need >= this many pre-cutoff entries
+min_item_users = 20              # items with fewer pre-cutoff train interactions are "cold"
+seed = 42
+
+[eval]
+ks = [20, 100, 300]
+niche_buckets = 3                # users bucketed by mean log-popularity of their history
+
+[ease]
+l2 = 500.0
+topk_prune = 200                 # keep top-k neighbours per item in the saved B matrix
+max_items = 25000
+
+[itemknn]
+neighbours = 200
+shrink = 10.0
+
+[two_tower]
+dim = 128
+id_dim = 64
+text_dim = 384                   # sentence-transformers all-MiniLM-L6-v2
+id_dropout = 0.5                 # DropoutNet-style: zero the ID embedding for this fraction of items per batch
+temperature = 0.05
+epochs = 10
+batch_users = 512
+lr = 0.001
+weight_decay = 1e-6
+max_history = 300                # most recent entries fed to the user tower
+target_frac = 0.2                # fraction of a train user's positives used as targets per step
+cold_min_interactions = 20       # serving: items below this use content only (ID part zeroed)
+text_model = "sentence-transformers/all-MiniLM-L6-v2"
+device = "auto"                  # auto | cpu | cuda
+stats_mode = "none"              # hide interaction stats (popularity, mean score, rates) from the item tower: cold-start recall@20 0.079 -> 0.206
+
+[candidates]
+per_source = 300
+sources = ["ease", "two_tower", "content", "seasonal_popular", "franchise_next"]
+
+[ranker]
+num_leaves = 63
+learning_rate = 0.05
+n_estimators = 500
+early_stopping_rounds = 50
+candidates_per_user = 300
+
+[rerank]
+top_n = 20
+mmr_lambda = 0.8
+one_per_franchise = true
+exclude_nsfw = true
+exclude_unaired = true
+ptw_shelf_size = 10
+exclude_minor = true             # drop recaps, short specials and very short entries
+minor_special_minutes = 60       # specials / TV specials shorter than this in total are minor
+min_total_minutes = 0            # anything shorter than this in total is minor (0 = off: short films are often good)
+
+[serve]
+min_rated_for_personal = 5       # fewer rated entries -> cold-start fallback
+
+[mal_api]
+base_url = "https://api.myanimelist.net/v2"
+requests_per_second = 0.6        # sustained; community reports throttling above ~1 req/s
+max_retries = 6
+backoff_seconds = 30.0           # first backoff on 403/429/5xx; doubles, capped at cooldown_seconds
+cooldown_seconds = 600.0
+timeout_seconds = 30.0
