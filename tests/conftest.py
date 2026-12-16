@@ -20,7 +20,7 @@ TINY = dict(n_users=600, n_anime=150, seed=0)
 # Config overrides that make every stage fast on tiny data
 TINY_OVERRIDES = {
     "ingest": dict(SYNTHETIC_INGEST),
-    "split": {"min_item_users": 5, "min_history": 3},
+    "split": {"min_item_users": 5, "min_history": 3, "ranker_user_frac": 0.10, "test_user_frac": 0.10},
     "ease": {"l2": 50.0, "topk_prune": 50, "max_items": 1000},
     "itemknn": {"neighbours": 50},
     "two_tower": {"dim": 16, "id_dim": 8, "text_dim": 8, "epochs": 2, "batch_users": 128,

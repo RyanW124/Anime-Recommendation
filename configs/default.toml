@@ -33,7 +33,7 @@ seed = 42
 [split]
 mode = "temporal"                # temporal (needs updated_at) | random
 cutoff = "2025-07-01"            # global cutoff T (temporal mode)
-ranker_user_frac = 0.10
+ranker_user_frac = 0.20
 test_user_frac = 0.10
 random_holdout_frac = 0.2        # random mode: fraction of each eval user's positives held out
 min_history = 5                  # eval users need >= this many pre-cutoff entries
