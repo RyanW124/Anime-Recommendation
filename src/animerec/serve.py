@@ -189,6 +189,11 @@ class Pipeline:
         loaded: dict[str, str] = {}
 
         anime = _read_parquet(processed / "anime.parquet")
+        relations = _read_parquet(processed / "relations.parquet")
+        if anime is not None and relations is not None and "relation_type" in relations.columns:
+            # MAL lists the original under "full_story" on a recap's page
+            recap_ids = relations.loc[relations["relation_type"] == "full_story", "anime_id"].unique()
+            anime = anime.assign(is_recap=anime["anime_id"].isin(recap_ids))
         split = None
         if (split_dir / "item_index.parquet").exists():
             split = _try("split", loaded, lambda: _load_split(split_dir))

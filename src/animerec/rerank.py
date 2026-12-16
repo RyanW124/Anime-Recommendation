@@ -7,11 +7,18 @@ source columns). The rules, applied in this order:
    items are not recommended back; they go to a separate "from your PTW" shelf,
    ordered by score.
 2. **Content filters.** Non-recommendable media (music, PV, CM, unknown) are always
-   removed; NSFW titles (rating ``rx`` or ``nsfw == "black"``) and not-yet-aired titles
-   are removed when the config says so. The same filters apply to the PTW shelf.
+   removed; NSFW titles (rating ``rx`` or ``nsfw == "black"``), not-yet-aired titles
+   and *minor entries* are removed when the config says so. Minor entries are recaps
+   (an ``is_recap`` catalogue flag, i.e. a MAL ``full_story`` relation, or "recap" /
+   "digest" in the title), specials and TV specials shorter than
+   ``minor_special_minutes`` in total, and (if ``min_total_minutes > 0``) anything shorter than
+   ``min_total_minutes`` in total (unknown runtimes are never minor). The same
+   filters apply to the PTW shelf.
 3. **Sequel gate.** An item whose direct prequels are not all *completed* by the user
    is replaced by the earliest unwatched entry of its franchise (taking over the
    candidate's score and position) if that entry passes the filters, or dropped.
+   With ``exclude_minor``, minor prequels are not required and are never chosen as
+   the entry point.
 4. **One per franchise** (optional): only the best entry of each franchise survives.
 5. **MMR** over item vectors for diversity, down to ``top_n`` items.
 
@@ -21,6 +28,7 @@ array passes over ~20k items plus MMR over the candidate pool.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, fields, replace
 from typing import Any, Mapping
 
@@ -34,6 +42,9 @@ logger = logging.getLogger(__name__)
 
 # Statuses that mean the user has started a franchise (for "next in franchise").
 STARTED_STATUSES = (int(Status.WATCHING), int(Status.COMPLETED), int(Status.ON_HOLD))
+# Media types that count as minor when their total runtime is short.
+MINOR_MEDIA = frozenset({"special", "tv_special"})
+RECAP_TITLE = re.compile(r"\b(?:recaps?|digest)\b", re.IGNORECASE)
 
 
 @dataclass
@@ -46,6 +57,9 @@ class RerankConfig:
     exclude_nsfw: bool = True
     exclude_unaired: bool = True
     ptw_shelf_size: int = 10
+    exclude_minor: bool = True        # drop recaps, short specials and very short entries
+    minor_special_minutes: float = 60.0
+    min_total_minutes: float = 0.0        # 0 disables; short films (e.g. Tsumiki no Ie) are often worth recommending
 
     @classmethod
     def from_config(cls, cfg: Mapping[str, Any], **overrides: Any) -> "RerankConfig":
@@ -78,6 +92,9 @@ class ItemLookup:
     franchise: np.ndarray         # int64 [n_items], dense code; singletons get their own code
     order: np.ndarray             # int64 [n_items], watch order within the franchise (0 = first)
     has_franchise: np.ndarray     # bool  [n_items], item belongs to a multi-entry franchise
+    recap: np.ndarray             # bool  [n_items], recap / summary entry
+    total_minutes: np.ndarray     # float [n_items], episodes x episode length; NaN if unknown
+    media: np.ndarray             # object [n_items], lower-case media type ("" if unknown)
     edge_item: np.ndarray         # int64 [n_edges]  item that has a direct prequel ...
     edge_prequel: np.ndarray      # int64 [n_edges]  ... and that prequel
 
@@ -105,6 +122,9 @@ class ItemLookup:
             recommendable[item_idx] = items["recommendable"].fillna(True).to_numpy(dtype=bool)
         nsfw = np.zeros(n, dtype=bool)
         unaired = np.zeros(n, dtype=bool)
+        recap = np.zeros(n, dtype=bool)
+        total_minutes = np.full(n, np.nan, dtype=np.float64)
+        media_arr = np.full(n, "", dtype=object)
 
         if anime is not None and len(anime):
             cat = items[["item_idx", "anime_id"]].merge(anime, on="anime_id", how="left")
@@ -123,6 +143,20 @@ class ItemLookup:
             if "airing_status" in cat.columns:
                 unaired[idx] = (cat["airing_status"].astype("string") == "not_yet_aired") \
                     .fillna(False).to_numpy(dtype=bool)
+            if "media_type" in cat.columns:
+                media_arr[idx] = cat["media_type"].astype("string").str.lower().fillna("").to_numpy(dtype=object)
+            flag = np.zeros(len(cat), dtype=bool)
+            if "is_recap" in cat.columns:
+                flag |= cat["is_recap"].astype("boolean").fillna(False).to_numpy(dtype=bool)
+            if "title" in cat.columns:
+                flag |= cat["title"].astype("string").str.contains(RECAP_TITLE, na=False).to_numpy(dtype=bool)
+            recap[idx] = flag
+            if "num_episodes" in cat.columns and "average_episode_duration" in cat.columns:
+                eps = pd.to_numeric(cat["num_episodes"], errors="coerce").to_numpy(dtype=np.float64)
+                sec = pd.to_numeric(cat["average_episode_duration"], errors="coerce").to_numpy(dtype=np.float64)
+                tot = eps * sec / 60.0
+                tot[~((eps > 0) & (sec > 0))] = np.nan
+                total_minutes[idx] = tot
 
         franchise = np.full(n, -1, dtype=np.int64)
         order = np.zeros(n, dtype=np.int64)
@@ -152,8 +186,19 @@ class ItemLookup:
         sizes = np.bincount(franchise, minlength=n_codes + len(missing)) if n else np.zeros(0, np.int64)
         has_franchise = sizes[franchise] > 1 if n else np.zeros(0, dtype=bool)
         return cls(n_items=n, anime_id=anime_id, recommendable=recommendable, nsfw=nsfw, unaired=unaired,
-                   franchise=franchise, order=order, has_franchise=has_franchise,
+                   franchise=franchise, order=order, has_franchise=has_franchise, recap=recap,
+                   total_minutes=total_minutes, media=media_arr,
                    edge_item=edge_item, edge_prequel=edge_prequel)
+
+    def minor(self, cfg: RerankConfig) -> np.ndarray:
+        """True for minor entries (recaps, short specials, very short entries); all False if disabled."""
+        if not cfg.exclude_minor:
+            return np.zeros(self.n_items, dtype=bool)
+        tot = self.total_minutes
+        known = np.isfinite(tot)
+        short_special = np.isin(self.media, list(MINOR_MEDIA)) & known & (tot < float(cfg.minor_special_minutes))
+        tiny = known & (tot < float(cfg.min_total_minutes))
+        return self.recap | short_special | tiny
 
     def allowed(self, cfg: RerankConfig) -> np.ndarray:
         """Static content filter: True where an item may be shown at all (ignores the user's list)."""
@@ -162,13 +207,20 @@ class ItemLookup:
             ok &= ~self.nsfw
         if cfg.exclude_unaired:
             ok &= ~self.unaired
+        if cfg.exclude_minor:
+            ok &= ~self.minor(cfg)
         return ok
 
-    def gate_ok(self, completed: np.ndarray) -> np.ndarray:
-        """True where every direct prequel of the item is completed (items without prequels pass)."""
+    def gate_ok(self, completed: np.ndarray, optional: np.ndarray | None = None) -> np.ndarray:
+        """True where every direct prequel of the item is completed (items without prequels pass).
+
+        Prequels flagged in ``optional`` ([n_items] bool, e.g. minor entries) are not required.
+        """
         blocked = np.zeros(self.n_items, dtype=bool)
         if len(self.edge_item):
             bad = ~completed[self.edge_prequel]
+            if optional is not None:
+                bad &= ~optional[self.edge_prequel]
             blocked[self.edge_item[bad]] = True
         return ~blocked
 
@@ -185,14 +237,17 @@ def history_status(history: UserHistory, n_items: int) -> np.ndarray:
     return status
 
 
-def franchise_entry_points(lookup: ItemLookup, status: np.ndarray) -> np.ndarray:
+def franchise_entry_points(lookup: ItemLookup, status: np.ndarray, skip: np.ndarray | None = None) -> np.ndarray:
     """Earliest unwatched entry of each franchise whose prequels are all completed.
 
     "Unwatched" means not on the user's list at all; only recommendable media count as
-    entries. Returns ``entry[franchise_code] -> item_idx`` (-1 if the franchise has none).
+    entries. Items flagged in ``skip`` (e.g. minor entries) are neither entries nor
+    required prequels. Returns ``entry[franchise_code] -> item_idx`` (-1 if none).
     """
     completed = status == int(Status.COMPLETED)
-    cand = (status == 0) & lookup.recommendable & (lookup.anime_id >= 0) & lookup.gate_ok(completed)
+    cand = (status == 0) & lookup.recommendable & (lookup.anime_id >= 0) & lookup.gate_ok(completed, skip)
+    if skip is not None:
+        cand &= ~skip
     idx = np.flatnonzero(cand)
     entry = np.full(lookup.n_franchise_codes, -1, dtype=np.int64)
     if len(idx):
@@ -293,10 +348,11 @@ def rerank_with_lookup(history: UserHistory, ranked: pd.DataFrame, lookup: ItemL
 
     # ---- sequel gate ----
     completed = status == int(Status.COMPLETED)
-    gate = lookup.gate_ok(completed)[midx]
+    minor = lookup.minor(cfg) if cfg.exclude_minor else None
+    gate = lookup.gate_ok(completed, minor)[midx]
     replaced_from = np.full(len(main), -1, dtype=np.int64)
     if (~gate).any():
-        entry = franchise_entry_points(lookup, status)
+        entry = franchise_entry_points(lookup, status, minor)
         repl = entry[lookup.franchise[midx[~gate]]]
         valid = repl >= 0
         valid[valid] = allowed[repl[valid]]

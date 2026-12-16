@@ -167,6 +167,45 @@ def test_sequel_replacement_must_pass_filters():
     assert main["item_idx"].tolist() == [0, 12]
 
 
+def _short_special(minutes: float, media: str = "tv_special", episodes: int = 1) -> dict:
+    return {"media_type": media, "num_episodes": episodes, "average_episode_duration": minutes * 60 / episodes}
+
+
+def test_minor_entries_filtered():
+    anime = _anime(i3=_short_special(24.5),                              # recap-length TV special
+                   i4={"title": "Show 4 Recap"},                          # recap by title
+                   i5={"is_recap": True},                                 # recap by relation flag
+                   i6=_short_special(66, media="special"),                # long special: kept
+                   i12=_short_special(5, media="ova"),                    # short film: kept by default
+                   i13=_short_special(27.5, episodes=11))                 # 11 x 2.5 min chibi shorts
+    ranked = _ranked([3, 4, 5, 6, 12, 13])
+    main, _ = _run(_hist([]), ranked, anime=anime)
+    assert main["item_idx"].tolist() == [6, 12]
+    main, _ = _run(_hist([]), ranked, RerankConfig(min_total_minutes=15, mmr_lambda=1.0), anime=anime)
+    assert main["item_idx"].tolist() == [6]
+    main, _ = _run(_hist([]), ranked, RerankConfig(exclude_minor=False, mmr_lambda=1.0), anime=anime)
+    assert main["item_idx"].tolist() == [3, 4, 5, 6, 12, 13]
+
+
+def test_minor_entries_off_the_ptw_shelf():
+    anime = _anime(i4={"title": "Show 4 Recap"})
+    _, shelf = _run(_hist([(4, P), (5, P)]), _ranked([4, 5]), anime=anime)
+    assert shelf["item_idx"].tolist() == [5]
+
+
+def test_minor_prequel_not_required_and_never_the_entry_point():
+    # chain 0 -> 1 -> 2 where 1 is a recap special
+    anime = _anime(i1=_short_special(24))
+    main, _ = _run(_hist([(0, C)]), _ranked([2]), anime=anime)
+    assert main["item_idx"].tolist() == [2]                               # 1 is optional
+    assert main["replaced_from"].tolist() == [-1]
+    # 0 is minor: the gated sequel 2 is swapped for 1, the first real entry
+    anime = _anime(i0=_short_special(20, media="special"))
+    main, _ = _run(_hist([]), _ranked([2, 12]), anime=anime)
+    assert main["item_idx"].tolist() == [1, 12]
+    assert main["replaced_from"].tolist() == [2, -1]
+
+
 def test_replacement_deduplicates_with_existing_candidate():
     cfg = RerankConfig(one_per_franchise=False, mmr_lambda=1.0)
     main, _ = _run(_hist([]), _ranked([2, 0, 12]), cfg)

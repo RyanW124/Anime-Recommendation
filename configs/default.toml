@@ -88,6 +88,9 @@ one_per_franchise = true
 exclude_nsfw = true
 exclude_unaired = true
 ptw_shelf_size = 10
+exclude_minor = true             # drop recaps, short specials and very short entries
+minor_special_minutes = 60       # specials / TV specials shorter than this in total are minor
+min_total_minutes = 0            # anything shorter than this in total is minor (0 = off: short films are often good)
 
 [serve]
 min_rated_for_personal = 5       # fewer rated entries -> cold-start fallback
