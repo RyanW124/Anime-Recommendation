@@ -222,7 +222,7 @@ xy = (xy - xy.min(0)) / (xy.max(0) - xy.min(0))
 def table(path: str) -> dict:
     r = json.loads(Path(path).read_text(encoding="utf-8"))["results"]
     keys = ["recall@20", "ndcg@20", "recall@100", "recall@300", "coverage@20"]
-    return {m: {k: round(float(v[k]), 4) for k in keys if k in v} | {"n_users": v.get("n_users")} for m, v in r.items()}
+    return {m: {k: round(float(v[k]), 5) for k in keys if k in v} | {"n_users": v.get("n_users")} for m, v in r.items()}
 
 
 (OUT / "results.json").write_text(
