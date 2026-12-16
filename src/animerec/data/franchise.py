@@ -4,6 +4,12 @@
   treated as undirected. Loose links such as ``character`` or ``other`` would
   snowball unrelated shows into one giant component, so they are ignored.
   Related ids missing from the catalogue still connect the shows around them.
+  It runs in two stages. *Core* groups come from :data:`CORE_RELATIONS` (sequels,
+  alternative versions/settings, summaries). Side-story links (:data:`SOFT_RELATIONS`)
+  then merge cores, except through a *crossover*: a core with side-story links to two
+  or more other cores that each have at least two entries and at least its own size
+  (e.g. "Lupin III vs. Detective Conan"). A crossover stays a franchise of its own
+  instead of fusing the series it connects.
 * **Order** is a topological order over ``sequel``/``prequel`` edges
   (``A -sequel-> B`` and ``B -prequel-> A`` both mean "watch A first"), with ties
   broken by start date and then ``anime_id``. Side stories, movies and other
@@ -38,6 +44,11 @@ FRANCHISE_FILE = "franchises.parquet"
 FRANCHISE_SCHEMA = pa.schema([("anime_id", pa.int32()), ("franchise_id", pa.int32()),
                               ("order", pa.int32()), ("prequel_ids", pa.list_(pa.int32()))])
 _UNKNOWN_DATE = np.int64(99_999_999)
+#: Relations that always put two entries in the same franchise.
+CORE_RELATIONS = frozenset({"sequel", "prequel", "alternative_version", "alternative_setting",
+                            "full_story", "summary"})
+#: Side-story links: merge cores unless they come from a crossover.
+SOFT_RELATIONS = frozenset(FRANCHISE_RELATIONS) - CORE_RELATIONS
 
 
 def build_franchises(relations: pd.DataFrame, anime: pd.DataFrame) -> pd.DataFrame:
@@ -56,8 +67,7 @@ def build_franchises(relations: pd.DataFrame, anime: pd.DataFrame) -> pd.DataFra
     n = len(nodes)
     src = np.searchsorted(nodes, src_id)
     dst = np.searchsorted(nodes, dst_id)
-    adj = coo_matrix((np.ones(len(src), dtype=np.int8), (src, dst)), shape=(n, n)).tocsr()
-    _, comp = connected_components(adj, directed=True, connection="weak")
+    comp = _group(n, src, dst, np.isin(rtype, list(CORE_RELATIONS)))
 
     # Order edges: before -> after.
     is_seq = rtype == "sequel"
@@ -118,6 +128,33 @@ def load_franchises(processed_dir: Path) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------- helpers
+def _components(n: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    adj = coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(n, n)).tocsr()
+    return connected_components(adj, directed=True, connection="weak")[1]
+
+
+def _group(n: int, src: np.ndarray, dst: np.ndarray, core: np.ndarray) -> np.ndarray:
+    """Component label per node: core components merged along non-crossover side-story links."""
+    core_comp = _components(n, src[core], dst[core])
+    n_core = int(core_comp.max()) + 1 if n else 0
+    size = np.bincount(core_comp, minlength=n_core)
+    ca, cb = core_comp[src[~core]], core_comp[dst[~core]]
+    diff = ca != cb
+    pairs = np.unique(np.sort(np.stack([ca[diff], cb[diff]], axis=1), axis=1), axis=0) if diff.any() \
+        else np.empty((0, 2), dtype=np.int64)
+    # Directed view of every soft link between distinct cores, to count each core's neighbours.
+    me = np.concatenate([pairs[:, 0], pairs[:, 1]])
+    other = np.concatenate([pairs[:, 1], pairs[:, 0]])
+    big = (size[other] >= 2) & (size[other] >= size[me])
+    bridge = np.bincount(me[big], minlength=n_core) >= 2
+    if bridge.any():
+        logger.info("Franchise grouping: %d crossover core(s) kept apart from the series they link",
+                    int(bridge.sum()))
+    keep = ~(bridge[pairs[:, 0]] | bridge[pairs[:, 1]])
+    merged = _components(n_core, pairs[keep, 0], pairs[keep, 1])
+    return merged[core_comp]
+
+
 def _date_keys(anime: pd.DataFrame) -> np.ndarray:
     """Sortable int keys YYYYMMDD from start_date (partial dates sort first in their year/month).
 

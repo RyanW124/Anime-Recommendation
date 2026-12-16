@@ -111,3 +111,23 @@ def test_empty_relations():
     fr = build_franchises(_rel([]), anime)
     assert fr["franchise_id"].tolist() == [0, 1] and fr["order"].tolist() == [0, 0]
     assert fr["prequel_ids"].tolist() == [[], []]
+
+
+def test_crossover_does_not_fuse_franchises():
+    # Series A: 1 -> 2 (+ side story 3); series B: 10 -> 11; series C: 20 alone.
+    # 30 is a crossover special linked as a side story of both A and B.
+    # 40 is an ordinary side story of B only; 50 links A to single-entry C (not "substantial").
+    anime = _anime([(1, "2000-01-01"), (2, "2001-01-01"), (3, "2001-06-01"), (10, "2005-01-01"),
+                    (11, "2006-01-01"), (20, "2010-01-01"), (30, "2008-01-01"), (40, "2007-01-01"),
+                    (50, "2011-01-01")])
+    rel = _rel([(1, 2, "sequel"), (2, 1, "prequel"), (3, 1, "parent_story"), (1, 3, "side_story"),
+                (10, 11, "sequel"), (11, 10, "prequel"),
+                (30, 1, "parent_story"), (1, 30, "side_story"), (30, 10, "parent_story"), (10, 30, "side_story"),
+                (40, 10, "parent_story"), (10, 40, "side_story"),
+                (50, 2, "parent_story"), (50, 20, "parent_story")])
+    fid = build_franchises(rel, anime).set_index("anime_id")["franchise_id"]
+    assert fid[1] == fid[2] == fid[3]                  # side story merges as usual
+    assert fid[10] == fid[11] == fid[40]
+    assert fid[1] != fid[10]                           # the crossover does not fuse A and B
+    assert fid[30] not in (fid[1], fid[10])            # and is a franchise of its own
+    assert fid[50] == fid[1] == fid[20]                # C has one entry: not a crossover partner
